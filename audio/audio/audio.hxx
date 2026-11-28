@@ -7,11 +7,8 @@
 #ifndef simulator_audio_audio_hxx
 #define simulator_audio_audio_hxx
 
-#include <algorithm>
-#include <cmath>
 #include <core/core.hxx>
 #include <mutex>
-#include <numbers>
 
 namespace audio {
 using namespace core;
@@ -32,111 +29,52 @@ class Channel {
     Shared<Stream> m_stream = nullptr;
 
   public:
-    Channel() noexcept : m_stream(nullptr) {}
+    Channel() noexcept;
 
-    Channel(Shared<Stream> stream) noexcept : m_stream(std::move(stream)) {}
+    Channel(Shared<Stream> stream) noexcept;
 
-    void stop() noexcept {
-        std::lock_guard _guard(m_mutex);
-        replace(nullptr);
-    }
-
-    void replace(Unique<Stream> &&new_stream) noexcept {
-        std::lock_guard _guard(m_mutex);
-        m_stream = std::move(new_stream);
-    }
-
-    Shared<Stream> get_stream() noexcept {
-        return m_stream;
-    }
+    void stop() noexcept;
+    void replace(Unique<Stream> &&new_stream) noexcept;
+    Shared<Stream> get_stream() noexcept;
 };
 
 namespace util {
-class SineOscillator {
-  private:
+struct Oscillator {
     const f32 m_off;
     const f32 m_max;
     const f32 m_amp;
     f32 m_phase;
 
-  public:
-    SineOscillator(f32 freq, f32 phase, f32 amp) noexcept
-        : m_off(2.f * std::numbers::pi_v<f32> / SAMPLE_RATE),
-          m_max(2.f * std::numbers::pi_v<f32> * 1.f / freq), m_phase(phase), m_amp(amp) {}
+    Oscillator(f32 freq, f32 phase, f32 amp) noexcept;
 
-    f32 next() noexcept {
-        m_phase += m_off;
-        if (m_phase >= m_max)
-            m_phase -= m_max;
-        return std::sin(2.f * std::numbers::pi_v<f32> * m_phase / m_max) * m_amp;
-    }
+    virtual f32 next() noexcept = 0;
 };
 
-class SawtoothOscillator {
-  private:
-    const f32 m_off;
-    const f32 m_amp;
-    const f32 m_max;
-    f32 m_phase;
-
-  public:
-    SawtoothOscillator(f32 freq, f32 phase, f32 amp) noexcept
-        : m_off(2.f * std::numbers::pi_v<f32> / SAMPLE_RATE),
-          m_max(2.f * std::numbers::pi_v<f32> * 1.f / freq), m_phase(phase), m_amp(amp) {}
-
-    f32 next() noexcept {
-        m_phase += m_off;
-        if (m_phase >= m_max)
-            m_phase -= m_max;
-        f32 t_p = m_phase / m_max;
-        return (2.f * (t_p - std::floor(0.5f + t_p))) * m_amp;
-    }
+struct SineOscillator : Oscillator {
+    using Oscillator::Oscillator;
+    f32 next() noexcept;
 };
 
-class SquareOscillator {
-  private:
-    const f32 m_off;
-    const f32 m_max;
-    const f32 m_amp;
-    f32 m_phase;
-
-  public:
-    SquareOscillator(f32 freq, f32 phase, f32 amp) noexcept
-        : m_off(2.f * std::numbers::pi_v<f32> / SAMPLE_RATE),
-          m_max(2.f * std::numbers::pi_v<f32> * 1.f / freq), m_phase(phase), m_amp(amp) {}
-
-    f32 next() noexcept {
-        m_phase += m_off;
-        if (m_phase >= m_max)
-            m_phase -= m_max;
-        return (m_phase / m_max > 0.5f ? -1.f : 1.f) * m_amp;
-    }
+struct SawtoothOscillator : Oscillator {
+    using Oscillator::Oscillator;
+    f32 next() noexcept;
 };
 
-class TriangleOscillator {
-  private:
-    const f32 m_off;
-    const f32 m_max;
-    const f32 m_amp;
-    f32 m_phase;
+struct SquareOscillator : Oscillator {
+    using Oscillator::Oscillator;
+    f32 next() noexcept;
+};
 
-  public:
-    TriangleOscillator(f32 freq, f32 phase, f32 amp) noexcept
-        : m_off(2.f * std::numbers::pi_v<f32> / SAMPLE_RATE),
-          m_max(2.f * std::numbers::pi_v<f32> * 1.f / freq), m_phase(phase), m_amp(amp) {}
-
-    f32 next() noexcept {
-        m_phase += m_off;
-        if (m_phase >= m_max)
-            m_phase -= m_max;
-        f32 t_p = m_phase / m_max;
-        return m_amp * (4.f * std::abs(t_p + 1.f / 4.f - std::floor(t_p + 3.f / 4.f)) - 1.f);
-    }
+struct TriangleOscillator : Oscillator {
+    using Oscillator::Oscillator;
+    f32 next() noexcept;
 };
 }; // namespace util
 
 namespace generators {
-template <typename Osc> class Wave : public Stream {
+template <typename Osc>
+    requires std::is_base_of_v<util::Oscillator, Osc>
+class Wave : public Stream {
   private:
     std::mutex m_mutex;
     Osc m_oscillator;
@@ -166,36 +104,8 @@ class Mixer : public Stream {
     Vector<f32> m_buffer;
 
   public:
-    Shared<Channel> add(Shared<Stream> source) noexcept {
-        std::lock_guard _guard(m_mutex);
-        Shared<Channel> channel = Shared<Channel>::create(source);
-        m_channels.push_back(channel);
-        return channel;
-    }
-
-    usize read(float *buffer, usize count) noexcept {
-        std::lock_guard _guard(m_mutex);
-        m_buffer.resize(count);
-        std::fill(buffer, buffer + count, 0.f);
-
-        for (auto &channel : m_channels) {
-            auto stream = channel->get_stream();
-            usize read = 0;
-            if (stream) {
-                read = stream->read(m_buffer.data(), count);
-                for (usize i = 0; i < read; i++)
-                    buffer[i] += m_buffer[i];
-                if (read == 0)
-                    channel->stop();
-            }
-        }
-
-        std::erase_if(m_channels, [](Shared<Channel> channel) {
-            return !channel || channel->get_stream() == nullptr;
-        });
-
-        return count;
-    }
+    Shared<Channel> add(Shared<Stream> source) noexcept;
+    usize read(float *buffer, usize count) noexcept;
 };
 
 class Pause : public Stream {
@@ -207,44 +117,15 @@ class Pause : public Stream {
     f32 m_gain;
 
   public:
-    Pause(Shared<Stream> source, bool paused) : m_source(std::move(source)), m_paused(paused) {}
+    Pause(Shared<Stream> source, bool paused);
 
-    usize read(float *buffer, usize count) noexcept {
-        std::lock_guard _guard(m_mutex);
-        if (m_paused) {
-            std::fill(buffer, buffer + count, 0.f);
-            m_gain = 0.f;
-            return count;
-        } else {
-            usize samples = 0;
-            if (m_source)
-                samples = m_source->read(buffer, count);
-            for (usize i = 0; i < samples; i++) {
-                buffer[i] *= m_gain;
-                m_gain += (1 - m_gain) * 1 / 441.f;
-            }
-            return samples;
-        }
-    }
+    usize read(float *buffer, usize count) noexcept;
 
-    void toggle() {
-        std::lock_guard _guard(m_mutex);
-        m_paused = !m_paused;
-    }
+    void toggle();
+    void set_paused(bool paused);
+    bool is_paused();
 
-    void set_paused(bool paused) {
-        std::lock_guard _guard(m_mutex);
-        m_paused = paused;
-    }
-
-    bool is_paused() {
-        std::lock_guard _guard(m_mutex);
-        return m_paused;
-    }
-
-    static Shared<Pause> of(Shared<Stream> source, bool paused) {
-        return Shared<Pause>::create(std::move(source), paused);
-    }
+    static Shared<Pause> of(Shared<Stream> source, bool paused);
 };
 
 class Volume : public Stream {
@@ -255,31 +136,13 @@ class Volume : public Stream {
     f32 m_goal_gain;
 
   public:
-    Volume(Shared<Stream> source, f32 volume)
-        : m_source(std::move(source)), m_gain(volume), m_goal_gain(volume) {}
+    Volume(Shared<Stream> source, f32 volume);
 
-    usize read(float *buffer, usize count) noexcept {
-        usize samples = 0;
-        if (m_source)
-            samples = m_source->read(buffer, count);
-        for (usize i = 0; i < samples; i++) {
-            buffer[i] *= m_gain;
-            m_gain = m_gain + (m_goal_gain - m_gain) * 1 / 441.f;
-        }
-        return samples;
-    }
+    usize read(float *buffer, usize count) noexcept;
+    void set_gain(f32 volume);
+    f32 get_gain();
 
-    void set_gain(f32 volume) {
-        m_goal_gain = volume;
-    }
-
-    f32 get_gain() {
-        return m_gain;
-    }
-
-    static Shared<Volume> of(Shared<Stream> source, f32 volume) {
-        return Shared<Volume>::create(std::move(source), volume);
-    }
+    static Shared<Volume> of(Shared<Stream> source, f32 volume);
 };
 }; // namespace effects
 

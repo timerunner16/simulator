@@ -90,7 +90,12 @@ add_library(fileaccess STATIC
 target_include_directories(fileaccess INTERFACE fileaccess)
 
 add_library(audio STATIC
-	audio/audio.cxx)
+	audio/audio.cxx
+	audio/channel.cxx
+	audio/oscillators.cxx
+	audio/mixer.cxx
+	audio/pause.cxx
+	audio/volume.cxx)
 target_link_libraries(audio PUBLIC core)
 target_link_libraries(audio PUBLIC sokol)
 target_include_directories(audio INTERFACE audio)
