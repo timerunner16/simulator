@@ -96,7 +96,8 @@ add_library(audio STATIC
 	audio/mixer.cxx
 	audio/pause.cxx
 	audio/volume.cxx
-	audio/playback.cxx)
+	audio/playback.cxx
+	audio/pan.cxx)
 target_link_libraries(audio PUBLIC core)
 target_link_libraries(audio PUBLIC sokol)
 target_include_directories(audio INTERFACE audio)

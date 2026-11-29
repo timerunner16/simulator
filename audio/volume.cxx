@@ -11,6 +11,7 @@ Volume::Volume(Shared<Stream> source, f32 volume)
     : m_source(std::move(source)), m_gain(volume), m_goal_gain(volume) {}
 
 usize Volume::read(float *buffer, usize count, usize out_channels) noexcept {
+    std::lock_guard _guard(m_mutex);
     usize frames = 0;
     if (m_source)
         frames = m_source->read(buffer, count, out_channels);
@@ -23,10 +24,12 @@ usize Volume::read(float *buffer, usize count, usize out_channels) noexcept {
 }
 
 void Volume::set_gain(f32 volume) {
+    std::lock_guard _guard(m_mutex);
     m_goal_gain = volume;
 }
 
 f32 Volume::get_gain() {
+    std::lock_guard _guard(m_mutex);
     return m_gain;
 }
 

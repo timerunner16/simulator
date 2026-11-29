@@ -17,6 +17,8 @@ constexpr usize NUM_CHANNELS = 2;
 constexpr usize SAMPLE_RATE = 44100;
 constexpr usize BUFFER_FRAMES = 2048;
 
+static_assert(NUM_CHANNELS == 1 || NUM_CHANNELS == 2, "Mono or stereo audio only");
+
 class Stream {
   public:
     virtual usize read(f32 *data, usize count, usize out_channels) noexcept = 0;
@@ -154,6 +156,7 @@ class Pause : public Stream {
 
 class Volume : public Stream {
   private:
+    std::mutex m_mutex;
     Shared<Stream> m_source;
 
     f32 m_gain;
@@ -167,6 +170,24 @@ class Volume : public Stream {
     f32 get_gain();
 
     static Shared<Volume> of(Shared<Stream> source, f32 volume);
+};
+
+class Pan : public Stream {
+  private:
+    std::mutex m_mutex;
+    Shared<Stream> m_source;
+
+    f32 m_pan;
+    f32 m_goal_pan;
+
+  public:
+    Pan(Shared<Stream> source, f32 pan);
+
+    usize read(f32 *buffer, usize count, usize out_channels) noexcept;
+    void set_pan(f32 volume) noexcept;
+    f32 get_pan() noexcept;
+
+    static Shared<Pan> of(Shared<Stream> source, f32 pan);
 };
 }; // namespace effects
 

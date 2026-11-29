@@ -36,10 +36,14 @@ static Option<GfxState> gfx = {};
 
 struct AudioState {
     Shared<audio::effects::Mixer> mixer;
-    Shared<audio::effects::Volume> wave1;
-    Shared<audio::effects::Volume> wave2;
-    Shared<audio::effects::Volume> wave3;
-    Shared<audio::effects::Volume> wave4;
+    Shared<audio::effects::Volume> wave1_gain;
+    Shared<audio::effects::Volume> wave2_gain;
+    Shared<audio::effects::Volume> wave3_gain;
+    Shared<audio::effects::Volume> wave4_gain;
+    Shared<audio::effects::Pan> wave1_pan;
+    Shared<audio::effects::Pan> wave2_pan;
+    Shared<audio::effects::Pan> wave3_pan;
+    Shared<audio::effects::Pan> wave4_pan;
     audio::playback::PlaybackData playback_data;
 } audio_state;
 
@@ -136,18 +140,22 @@ static void init(void) {
     audio::init().expect("[AUDIO] Init Error");
 
     audio_state.mixer = Shared<audio::effects::Mixer>::create();
-    audio_state.wave1 = audio::effects::Volume::of(
+    audio_state.wave1_gain = audio::effects::Volume::of(
         Shared<audio::generators::SineWave>::create(440.0f, 0.f, 0.25f), 0.0f);
-    audio_state.wave2 = audio::effects::Volume::of(
+    audio_state.wave2_gain = audio::effects::Volume::of(
         Shared<audio::generators::SawtoothWave>::create(440.0f, 0.f, 0.25f), 0.0f);
-    audio_state.wave3 = audio::effects::Volume::of(
+    audio_state.wave3_gain = audio::effects::Volume::of(
         Shared<audio::generators::SquareWave>::create(440.0f, 0.f, 0.25f), 0.0f);
-    audio_state.wave4 = audio::effects::Volume::of(
+    audio_state.wave4_gain = audio::effects::Volume::of(
         Shared<audio::generators::TriangleWave>::create(440.0f, 0.f, 0.25f), 0.0f);
-    audio_state.mixer->add(audio_state.wave1);
-    audio_state.mixer->add(audio_state.wave2);
-    audio_state.mixer->add(audio_state.wave3);
-    audio_state.mixer->add(audio_state.wave4);
+    audio_state.wave1_pan = audio::effects::Pan::of(audio_state.wave1_gain, 0.5f);
+    audio_state.wave2_pan = audio::effects::Pan::of(audio_state.wave2_gain, 0.5f);
+    audio_state.wave3_pan = audio::effects::Pan::of(audio_state.wave3_gain, 0.5f);
+    audio_state.wave4_pan = audio::effects::Pan::of(audio_state.wave4_gain, 0.5f);
+    audio_state.mixer->add(audio_state.wave1_pan);
+    audio_state.mixer->add(audio_state.wave2_pan);
+    audio_state.mixer->add(audio_state.wave3_pan);
+    audio_state.mixer->add(audio_state.wave4_pan);
     audio::set_output(Shared<audio::Channel>::create(audio_state.mixer));
 
     audio_state.playback_data.in_channels = 1;
@@ -229,25 +237,31 @@ static void frame(void) {
     ImGui::End();
 
     if (ImGui::Begin("Audio Control")) {
-        static f32 wave1_v;
-        static f32 wave2_v;
-        static f32 wave3_v;
-        static f32 wave4_v;
-        ImGui::SliderFloat("Sine Gain", &wave1_v, 0.f, 1.f);
-        ImGui::SliderFloat("Sawtooth Gain", &wave2_v, 0.f, 1.f);
-        ImGui::SliderFloat("Square Gain", &wave3_v, 0.f, 1.f);
-        ImGui::SliderFloat("Triangle Gain", &wave4_v, 0.f, 1.f);
+        static f32 wave_gains[4] = {0.f, 0.f, 0.f, 0.f};
+        static f32 wave_pans[4] = {0.5f, 0.5f, 0.5f, 0.5f};
+        ImGui::SliderFloat4("Wave Gains", wave_gains, 0.f, 1.f);
+        ImGui::SliderFloat4("Wave Pans", wave_pans, 0.f, 1.f);
         static bool play = false;
         ImGui::Checkbox("Play", &play);
-        audio_state.wave1->set_gain(wave1_v * play);
-        audio_state.wave2->set_gain(wave2_v * play);
-        audio_state.wave3->set_gain(wave3_v * play);
-        audio_state.wave4->set_gain(wave4_v * play);
+        audio_state.wave1_gain->set_gain(wave_gains[0] * play);
+        audio_state.wave2_gain->set_gain(wave_gains[1] * play);
+        audio_state.wave3_gain->set_gain(wave_gains[2] * play);
+        audio_state.wave4_gain->set_gain(wave_gains[3] * play);
+        audio_state.wave1_pan->set_pan(wave_pans[0]);
+        audio_state.wave2_pan->set_pan(wave_pans[1]);
+        audio_state.wave3_pan->set_pan(wave_pans[2]);
+        audio_state.wave4_pan->set_pan(wave_pans[3]);
 
+        static f32 test_pan = 0.5f;
+        static f32 test_gain = 0.3f;
+        ImGui::SliderFloat("Test Sample Pan", &test_pan, 0.f, 1.f);
+        ImGui::SliderFloat("Test Sample Gain", &test_gain, 0.f, 1.f);
         if (ImGui::Button("Play Test Sample")) {
             play = false;
-            audio_state.mixer->add(audio::effects::Volume::of(
-                audio::playback::Playback::from(audio_state.playback_data), 0.3f));
+            audio_state.mixer->add(audio::effects::Pan::of(
+                audio::effects::Volume::of(
+                    audio::playback::Playback::from(audio_state.playback_data), test_gain),
+                test_pan));
         }
 
         ImGui::Separator();
@@ -268,6 +282,15 @@ static void frame(void) {
         usize sample_count = audio::SAMPLE_RATE / collection_frequency;
 
         Vector<f32> output = audio::get_output();
+        if constexpr (audio::NUM_CHANNELS == 2) {
+            static bool channel_select = false;
+            ImGui::Checkbox("Channel Select", &channel_select);
+            bool erase_next = channel_select;
+            std::erase_if(output, [&erase_next](const f32) {
+                erase_next = !erase_next;
+                return erase_next;
+            });
+        }
         f32 max = *std::max_element(output.begin(), output.end());
         f32 min = *std::min_element(output.begin(), output.end());
         usize start = 0;
