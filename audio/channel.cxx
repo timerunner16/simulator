@@ -13,7 +13,7 @@ Channel::Channel(Shared<Stream> stream) noexcept : m_stream(std::move(stream)) {
 
 void Channel::stop() noexcept {
     std::lock_guard _guard(m_mutex);
-    replace(nullptr);
+    m_stream = nullptr;
 }
 
 void Channel::replace(Unique<Stream> &&new_stream) noexcept {

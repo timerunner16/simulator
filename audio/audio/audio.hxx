@@ -99,6 +99,27 @@ using SquareWave = Wave<util::SquareOscillator>;
 using TriangleWave = Wave<util::TriangleOscillator>;
 }; // namespace generators
 
+namespace playback {
+struct PlaybackData {
+    Vector<f32> samples;
+    usize in_channels;
+};
+
+class Playback : public Stream {
+  private:
+    std::mutex m_mutex;
+    Vector<f32> m_data;
+    usize m_head;
+
+    explicit Playback(Vector<f32> &&data);
+
+  public:
+    usize read(f32 *buffer, usize count, usize out_channels) noexcept;
+
+    static Shared<Playback> from(const PlaybackData &data) noexcept;
+};
+}; // namespace playback
+
 namespace effects {
 class Mixer : public Stream {
   private:

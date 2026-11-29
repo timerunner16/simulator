@@ -40,6 +40,7 @@ struct AudioState {
     Shared<audio::effects::Volume> wave2;
     Shared<audio::effects::Volume> wave3;
     Shared<audio::effects::Volume> wave4;
+    audio::playback::PlaybackData playback_data;
 } audio_state;
 
 // Holder of Lua + console state
@@ -149,6 +150,25 @@ static void init(void) {
     audio_state.mixer->add(audio_state.wave4);
     audio::set_output(Shared<audio::Channel>::create(audio_state.mixer));
 
+    audio_state.playback_data.in_channels = 1;
+    audio_state.playback_data.samples.resize(audio::SAMPLE_RATE);
+    {
+        usize t = 1;
+        bool p = false;
+        usize n = 0;
+        for (usize i = 0; i < audio::SAMPLE_RATE; i++) {
+            if (n == t) {
+                n = 0;
+                if (p)
+                    ++t;
+                p = !p;
+            }
+            ++n;
+            audio_state.playback_data.samples[i] =
+                (1.f - (f32)i / (f32)audio::SAMPLE_RATE) * (p ? 1.f : -1.f);
+        }
+    }
+
     auto tex_pipeline = Shared<render::Pipeline>::create(
         render::Pipeline::create(PIPELINE_CREATE_ARGS(test, test, sg_query_backend())).unwrap());
     auto color_pipeline = Shared<render::Pipeline>::create(
@@ -223,6 +243,12 @@ static void frame(void) {
         audio_state.wave2->set_gain(wave2_v * play);
         audio_state.wave3->set_gain(wave3_v * play);
         audio_state.wave4->set_gain(wave4_v * play);
+
+        if (ImGui::Button("Play Test Sample")) {
+            play = false;
+            audio_state.mixer->add(audio::effects::Volume::of(
+                audio::playback::Playback::from(audio_state.playback_data), 0.3f));
+        }
 
         ImGui::Separator();
 
