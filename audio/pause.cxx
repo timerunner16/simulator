@@ -9,21 +9,22 @@
 namespace audio::effects {
 Pause::Pause(Shared<Stream> source, bool paused) : m_source(std::move(source)), m_paused(paused) {}
 
-usize Pause::read(float *buffer, usize count) noexcept {
+usize Pause::read(float *buffer, usize count, usize out_channels) noexcept {
     std::lock_guard _guard(m_mutex);
     if (m_paused) {
-        std::fill(buffer, buffer + count, 0.f);
+        std::fill(buffer, buffer + count * out_channels, 0.f);
         m_gain = 0.f;
         return count;
     } else {
-        usize samples = 0;
+        usize frames = 0;
         if (m_source)
-            samples = m_source->read(buffer, count);
-        for (usize i = 0; i < samples; i++) {
-            buffer[i] *= m_gain;
-            m_gain += (1 - m_gain) * 1 / 441.f;
+            frames = m_source->read(buffer, count, out_channels);
+        for (usize i = 0; i < frames; i++) {
+            for (usize c = 0; c < out_channels; c++)
+                buffer[out_channels * i + c] *= m_gain;
+            m_gain += (1 - m_gain) * 100 / SAMPLE_RATE;
         }
-        return samples;
+        return frames;
     }
 }
 

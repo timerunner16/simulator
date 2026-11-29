@@ -22,20 +22,20 @@ class _AudioOutput {
   public:
     _AudioOutput() : m_channel(Shared<Channel>::create()) {}
 
-    void output(f32 *buffer, i32 num_frames, i32 num_channels) {
+    void output(f32 *buffer, i32 count, i32 out_channels) {
         std::lock_guard _guard(m_mutex);
-        usize samples = 0;
+        usize frames = 0;
         if (m_channel) {
             auto stream = m_channel->get_stream();
             if (stream) {
-                samples = stream->read(buffer, num_frames);
-                if (samples == 0)
+                frames = stream->read(buffer, count, out_channels);
+                if (frames == 0)
                     m_channel->stop();
             }
         }
-        std::fill(buffer + samples, buffer + num_frames, 0);
-        m_last.resize(num_frames);
-        std::copy(buffer, buffer + num_frames, m_last.data());
+        std::fill(buffer + frames * out_channels, buffer + count * out_channels, 0);
+        m_last.resize(count * out_channels);
+        std::copy(buffer, buffer + count * out_channels, m_last.data());
     }
 
     void set_channel(Shared<Channel> channel) {
@@ -56,8 +56,8 @@ struct _AudioState {
 
 static _AudioState _audio_state;
 
-static void stream_cb(f32 *buffer, i32 num_frames, i32 num_channels) {
-    _audio_state.output->output(buffer, num_frames, num_channels);
+static void stream_cb(f32 *buffer, i32 count, i32 out_channels) {
+    _audio_state.output->output(buffer, count, out_channels);
 }
 
 Result<void> init() {
@@ -67,9 +67,9 @@ Result<void> init() {
     _audio_state.output = Unique<_AudioOutput>::create();
 
     saudio_desc audio_desc{};
-    audio_desc.num_channels = 1;
+    audio_desc.num_channels = NUM_CHANNELS;
     audio_desc.sample_rate = SAMPLE_RATE;
-    audio_desc.buffer_frames = BUFFER_SIZE;
+    audio_desc.buffer_frames = BUFFER_FRAMES;
     audio_desc.logger.func = slog_func;
     audio_desc.stream_cb = stream_cb;
     saudio_setup(&audio_desc);

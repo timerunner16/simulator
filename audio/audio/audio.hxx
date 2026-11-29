@@ -13,12 +13,13 @@
 namespace audio {
 using namespace core;
 
+constexpr usize NUM_CHANNELS = 2;
 constexpr usize SAMPLE_RATE = 44100;
-constexpr usize BUFFER_SIZE = 2048;
+constexpr usize BUFFER_FRAMES = 2048;
 
 class Stream {
   public:
-    virtual usize read(float *data, usize count) noexcept = 0;
+    virtual usize read(f32 *data, usize count, usize out_channels) noexcept = 0;
 
     virtual ~Stream() {}
 };
@@ -82,10 +83,12 @@ class Wave : public Stream {
   public:
     Wave(f32 freq, f32 phase, f32 amp) noexcept : m_oscillator(Osc(freq, phase, amp)) {}
 
-    usize read(f32 *samples, usize count) noexcept {
+    usize read(f32 *samples, usize count, usize out_channels) noexcept {
         std::lock_guard _guard(m_mutex);
-        for (usize i = 0; i < count; i++)
-            samples[i] = m_oscillator.next();
+        for (usize i = 0; i < count; i++) {
+            f32 m = m_oscillator.next();
+            std::fill(samples + out_channels * i, samples + out_channels * i + out_channels, m);
+        }
         return count;
     }
 };
@@ -105,7 +108,7 @@ class Mixer : public Stream {
 
   public:
     Shared<Channel> add(Shared<Stream> source) noexcept;
-    usize read(float *buffer, usize count) noexcept;
+    usize read(f32 *buffer, usize count, usize out_channels) noexcept;
 };
 
 class Pause : public Stream {
@@ -119,7 +122,7 @@ class Pause : public Stream {
   public:
     Pause(Shared<Stream> source, bool paused);
 
-    usize read(float *buffer, usize count) noexcept;
+    usize read(f32 *buffer, usize count, usize out_channels) noexcept;
 
     void toggle();
     void set_paused(bool paused);
@@ -138,7 +141,7 @@ class Volume : public Stream {
   public:
     Volume(Shared<Stream> source, f32 volume);
 
-    usize read(float *buffer, usize count) noexcept;
+    usize read(f32 *buffer, usize count, usize out_channels) noexcept;
     void set_gain(f32 volume);
     f32 get_gain();
 
