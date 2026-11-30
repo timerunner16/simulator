@@ -8,6 +8,8 @@
 #define simulator_audio_audio_hxx
 
 #include <core/core.hxx>
+
+#include <algorithm>
 #include <mutex>
 
 namespace audio {
@@ -188,6 +190,33 @@ class Pan : public Stream {
     f32 get_pan() noexcept;
 
     static Shared<Pan> of(Shared<Stream> source, f32 pan);
+};
+
+class Compressor : public Stream {
+  private:
+    std::mutex m_mutex;
+    Shared<Stream> m_source;
+
+    f32 m_threshold;
+    f32 m_goal_threshold;
+    f32 m_ratio;
+    f32 m_goal_ratio;
+    f32 m_knee;
+    f32 m_goal_knee;
+
+  public:
+    Compressor(Shared<Stream> source, f32 threshold, f32 ratio, f32 knee);
+
+    usize read(f32 *buffer, usize count, usize out_channels) noexcept;
+
+    void set_threshold(f32 threshold) noexcept;
+    void set_ratio(f32 ratio) noexcept;
+    void set_knee(f32 ratio) noexcept;
+    f32 get_threshold() noexcept;
+    f32 get_ratio() noexcept;
+    f32 get_knee() noexcept;
+
+    static Shared<Compressor> of(Shared<Stream> source, f32 threshold, f32 ratio, f32 knee);
 };
 }; // namespace effects
 

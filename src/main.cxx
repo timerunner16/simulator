@@ -36,6 +36,7 @@ static Option<GfxState> gfx = {};
 
 struct AudioState {
     Shared<audio::effects::Mixer> mixer;
+    Shared<audio::effects::Compressor> compressor;
     Shared<audio::effects::Volume> wave1_gain;
     Shared<audio::effects::Volume> wave2_gain;
     Shared<audio::effects::Volume> wave3_gain;
@@ -156,7 +157,8 @@ static void init(void) {
     audio_state.mixer->add(audio_state.wave2_pan);
     audio_state.mixer->add(audio_state.wave3_pan);
     audio_state.mixer->add(audio_state.wave4_pan);
-    audio::set_output(Shared<audio::Channel>::create(audio_state.mixer));
+    audio_state.compressor = audio::effects::Compressor::of(audio_state.mixer, 1.f, 1.f, 0.05f);
+    audio::set_output(Shared<audio::Channel>::create(audio_state.compressor));
 
     audio_state.playback_data.in_channels = 1;
     audio_state.playback_data.samples.resize(audio::SAMPLE_RATE);
@@ -241,6 +243,12 @@ static void frame(void) {
         static f32 wave_pans[4] = {0.5f, 0.5f, 0.5f, 0.5f};
         ImGui::SliderFloat4("Wave Gains", wave_gains, 0.f, 1.f);
         ImGui::SliderFloat4("Wave Pans", wave_pans, 0.f, 1.f);
+        static f32 compressor_threshold = 0.5f;
+        static f32 compressor_ratio = 1.f;
+        static f32 compressor_knee = 0.1f;
+        ImGui::SliderFloat("Compressor Threshold", &compressor_threshold, 0.f, 1.f);
+        ImGui::SliderFloat("Compressor Ratio", &compressor_ratio, 1.f, 20.f);
+        ImGui::SliderFloat("Compressor Knee", &compressor_knee, 0.f, 1.f);
         static bool play = false;
         ImGui::Checkbox("Play", &play);
         audio_state.wave1_gain->set_gain(wave_gains[0] * play);
@@ -251,6 +259,9 @@ static void frame(void) {
         audio_state.wave2_pan->set_pan(wave_pans[1]);
         audio_state.wave3_pan->set_pan(wave_pans[2]);
         audio_state.wave4_pan->set_pan(wave_pans[3]);
+        audio_state.compressor->set_threshold(compressor_threshold);
+        audio_state.compressor->set_ratio(compressor_ratio);
+        audio_state.compressor->set_knee(compressor_knee);
 
         static f32 test_pan = 0.5f;
         static f32 test_gain = 0.3f;
