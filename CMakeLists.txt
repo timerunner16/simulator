@@ -15,6 +15,7 @@ target_include_directories(imgui INTERFACE imgui)
 add_library(sokol STATIC
 	sokol/sokol.cxx
 	sokol/sokol_app.h
+	sokol/sokol_audio.h
 	sokol/sokol_gfx.h
 	sokol/sokol_glue.h
 	sokol/sokol_log.h)
@@ -23,11 +24,15 @@ if(LINUX)
 	find_package(Threads REQUIRED)
 	find_package(Vulkan REQUIRED)
 	find_package(X11 REQUIRED)
+	find_package(PkgConfig REQUIRED)
+	pkg_check_modules(PULSEAUDIO REQUIRED IMPORTED_TARGET
+		libpulse libpulse-simple)
 	target_link_libraries(sokol INTERFACE
 		X11::X11
 		X11::Xi
 		X11::Xcursor
 		Vulkan::Vulkan
+		PkgConfig::PULSEAUDIO
 		dl
 		m)
 	target_link_libraries(sokol PUBLIC Threads::Threads)
@@ -85,7 +90,17 @@ add_library(fileaccess STATIC
 target_include_directories(fileaccess INTERFACE fileaccess)
 
 add_library(audio STATIC
-	audio/audio.cxx)
+	audio/audio.cxx
+	audio/channel.cxx
+	audio/oscillators.cxx
+	audio/mixer.cxx
+	audio/pause.cxx
+	audio/volume.cxx
+	audio/playback.cxx
+	audio/pan.cxx
+	audio/compressor.cxx)
+target_link_libraries(audio PUBLIC core)
+target_link_libraries(audio PUBLIC sokol)
 target_include_directories(audio INTERFACE audio)
 
 add_library(entity STATIC

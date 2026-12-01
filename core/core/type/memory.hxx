@@ -18,10 +18,11 @@ template <class T> class Shared : public std::shared_ptr<T> {
 
     Shared(std::shared_ptr<T> &&ptr) : std::shared_ptr<T>(std::move(ptr)) {}
 
-    template <class... Args> static auto create(Args &&...args) -> decltype(auto) {
-        return std::make_shared<T>(std::forward<Args...>(args...));
+    template <class... Args> constexpr static auto create(Args &&...args) {
+        return std::make_shared<T>(std::forward<Args>(args)...);
     }
 };
+
 template <class T> using Weak = std::weak_ptr<T>;
 
 template <class T, class Dp = std::default_delete<T>> class Unique : public std::unique_ptr<T> {
@@ -30,8 +31,9 @@ template <class T, class Dp = std::default_delete<T>> class Unique : public std:
 
     Unique(std::unique_ptr<T, Dp> &&ptr) : std::unique_ptr<T, Dp>(std::move(ptr)) {}
 
-    template <class... Args> static auto create(Args &&...args) -> decltype(auto) {
-        return std::make_unique<T>(std::forward<Args...>(args...));
+    template <class... Args>
+    constexpr static std::enable_if_t<!std::is_array<T>::value, Unique<T>> create(Args &&...args) {
+        return Unique<T>(new T(std::forward<Args>(args)...));
     }
 };
 } // namespace core

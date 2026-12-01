@@ -1,5 +1,3 @@
-#include <print>
-
 #include <core/core.hxx>
 
 #include "sokol_app.h"
@@ -13,6 +11,7 @@
 
 #include <sol/sol.hpp>
 
+#include <audio/audio.hxx>
 #include <render/render.hxx>
 
 #include "shaders/color.glsl.h"
@@ -34,6 +33,15 @@ struct GfxState {
 };
 
 static Option<GfxState> gfx = {};
+
+struct AudioState {
+    Shared<audio::effects::Mixer> mixer;
+    Shared<audio::effects::Compressor> compressor;
+    Array<Shared<audio::effects::Pause>, 4> wave_pauses;
+    Array<Shared<audio::effects::Volume>, 4> wave_gains;
+    Array<Shared<audio::effects::Pan>, 4> wave_pans;
+    audio::playback::PlaybackData playback_data;
+} audio_state;
 
 // Holder of Lua + console state
 struct lua_state_t {
@@ -125,6 +133,59 @@ static void show_console() {
 static void init(void) {
     render::init().expect("[RENDER] Init Error");
 
+    audio::init().expect("[AUDIO] Init Error");
+
+    {
+        using namespace audio;
+        using namespace audio::effects;
+        using namespace audio::generators;
+        audio_state.mixer = Shared<Mixer>::create();
+        audio_state.wave_pauses = {
+            Pause::of(Shared<SineWave>::create(440.0f, 0.f, 0.25f), true),
+            Pause::of(Shared<SawtoothWave>::create(440.0f, 0.f, 0.25f), true),
+            Pause::of(Shared<SquareWave>::create(440.0f, 0.f, 0.25f), true),
+            Pause::of(Shared<TriangleWave>::create(440.0f, 0.f, 0.25f), true),
+        };
+        audio_state.wave_gains = {
+            Volume::of(audio_state.wave_pauses[0], 0.0f),
+            Volume::of(audio_state.wave_pauses[1], 0.0f),
+            Volume::of(audio_state.wave_pauses[2], 0.0f),
+            Volume::of(audio_state.wave_pauses[3], 0.0f),
+        };
+        audio_state.wave_pans = {
+            Pan::of(audio_state.wave_gains[0], 0.5f),
+            Pan::of(audio_state.wave_gains[1], 0.5f),
+            Pan::of(audio_state.wave_gains[2], 0.5f),
+            Pan::of(audio_state.wave_gains[3], 0.5f),
+        };
+        audio_state.mixer->add(audio_state.wave_pans[0]);
+        audio_state.mixer->add(audio_state.wave_pans[1]);
+        audio_state.mixer->add(audio_state.wave_pans[2]);
+        audio_state.mixer->add(audio_state.wave_pans[3]);
+        audio_state.compressor = audio::effects::Compressor::of(audio_state.mixer, 0.f, 1.f, 0.f);
+    }
+
+    audio::set_output(Shared<audio::Channel>::create(audio_state.compressor));
+
+    audio_state.playback_data.in_channels = 1;
+    audio_state.playback_data.samples.resize(audio::SAMPLE_RATE);
+    {
+        usize t = 1;
+        bool p = false;
+        usize n = 0;
+        for (usize i = 0; i < audio::SAMPLE_RATE; i++) {
+            if (n == t) {
+                n = 0;
+                if (p)
+                    ++t;
+                p = !p;
+            }
+            ++n;
+            audio_state.playback_data.samples[i] =
+                (1.f - (f32)i / (f32)audio::SAMPLE_RATE) * (p ? 1.f : -1.f);
+        }
+    }
+
     auto tex_pipeline = Shared<render::Pipeline>::create(
         render::Pipeline::create(PIPELINE_CREATE_ARGS(test, test, sg_query_backend())).unwrap());
     auto color_pipeline = Shared<render::Pipeline>::create(
@@ -184,6 +245,97 @@ static void frame(void) {
     }
     ImGui::End();
 
+    if (ImGui::Begin("Audio Control")) {
+        static f32 wave_gains[4] = {0.f, 0.f, 0.f, 0.f};
+        static f32 wave_pans[4] = {0.5f, 0.5f, 0.5f, 0.5f};
+        ImGui::SliderFloat4("Wave Gains", wave_gains, -60.f, 20.f, "%.2fdB",
+                            ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_NoRoundToFormat);
+        ImGui::SliderFloat4("Wave Pans", wave_pans, 0.f, 1.f);
+        static f32 compressor_threshold = 0.5f;
+        static f32 compressor_ratio = 1.f;
+        static f32 compressor_knee = 0.1f;
+        ImGui::SliderFloat("Compressor Threshold", &compressor_threshold, -60.f, 20.f, "%.2fdB",
+                           ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_NoRoundToFormat);
+        ImGui::SliderFloat("Compressor Ratio", &compressor_ratio, 1.f, 20.f);
+        ImGui::SliderFloat("Compressor Knee", &compressor_knee, -60.f, 20.f, "%.2fdB",
+                           ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_NoRoundToFormat);
+        static bool play = false;
+        ImGui::Checkbox("Play", &play);
+        audio_state.wave_pauses[0]->set_paused(!play);
+        audio_state.wave_pauses[1]->set_paused(!play);
+        audio_state.wave_pauses[2]->set_paused(!play);
+        audio_state.wave_pauses[3]->set_paused(!play);
+        audio_state.wave_gains[0]->set_gain(wave_gains[0]);
+        audio_state.wave_gains[1]->set_gain(wave_gains[1]);
+        audio_state.wave_gains[2]->set_gain(wave_gains[2]);
+        audio_state.wave_gains[3]->set_gain(wave_gains[3]);
+        audio_state.wave_pans[0]->set_pan(wave_pans[0]);
+        audio_state.wave_pans[1]->set_pan(wave_pans[1]);
+        audio_state.wave_pans[2]->set_pan(wave_pans[2]);
+        audio_state.wave_pans[3]->set_pan(wave_pans[3]);
+        audio_state.compressor->set_threshold(compressor_threshold);
+        audio_state.compressor->set_ratio(compressor_ratio);
+        audio_state.compressor->set_knee(compressor_knee);
+
+        static f32 test_pan = 0.5f;
+        static f32 test_gain = 0.3f;
+        ImGui::SliderFloat("Test Sample Pan", &test_pan, 0.f, 1.f);
+        ImGui::SliderFloat("Test Sample Gain", &test_gain, 0.f, 1.f);
+        if (ImGui::Button("Play Test Sample")) {
+            play = false;
+            audio_state.mixer->add(audio::effects::Pan::of(
+                audio::effects::Volume::of(
+                    audio::playback::Playback::from(audio_state.playback_data), test_gain),
+                test_pan));
+        }
+
+        ImGui::Separator();
+
+        static bool edge_max = true;
+        static f32 edge = 0.f;
+        static bool positive_slope = true;
+        static f32 edge_sensitivity = 1e-2f;
+        static f32 collection_frequency = 440.f;
+        ImGui::Checkbox("Edge Trigger on max", &edge_max);
+        if (!edge_max) {
+            ImGui::SliderFloat("Edge Trigger", &edge, -1.f, 1.f);
+            ImGui::Checkbox("Trigger on positive slope", &positive_slope);
+        }
+        ImGui::SliderFloat("Edge Sensitivity", &edge_sensitivity, 1e-3f, 1e-1f);
+        ImGui::SliderFloat("Collection Frequency", &collection_frequency, 1.f, 880.f, "%.0fhz");
+
+        usize sample_count = audio::SAMPLE_RATE / collection_frequency;
+
+        Vector<f32> output = audio::get_output();
+        if constexpr (audio::NUM_CHANNELS == 2) {
+            static bool channel_select = false;
+            ImGui::Checkbox("Channel Select", &channel_select);
+            bool erase_next = channel_select;
+            std::erase_if(output, [&erase_next](const f32) {
+                erase_next = !erase_next;
+                return erase_next;
+            });
+        }
+        f32 max = *std::max_element(output.begin(), output.end());
+        f32 min = *std::min_element(output.begin(), output.end());
+        usize start = 0;
+        for (usize i = 0; i < output.size() - 1; i++) {
+            if (near(output[i], edge_max ? max : edge, edge_sensitivity) &&
+                (edge_max || !positive_slope || output[i] < output[i + 1])) {
+                start = i;
+                break;
+            }
+        }
+        String s =
+            std::format("Max: {:.3f} ({:.3f}dB) | Min: {:.3f} ({:.3f}dB)", max,
+                        audio::lin_to_db(std::abs(max)), min, audio::lin_to_db(std::abs(min)));
+        f32 height = std::max(ImGui::GetContentRegionAvail().y, 80.f);
+        usize count = output.size() - start < sample_count ? output.size() - start : sample_count;
+        ImGui::PlotLines("Output", output.data() + start, count, 0, s.c_str(), -1.0f, 1.0f,
+                         ImVec2(0, height));
+    }
+    ImGui::End();
+
     render::PassOpt frame_opt{
         .clear_color = Vec4{0.5f, 0.5f, 0.5f, 1.0f},
           .framebuffer = gfx->framebuffer
@@ -220,11 +372,8 @@ static void cleanup(void) {
 
     gfx.reset();
 
-    if (const auto result = render::cleanup(); !result.has_value()) {
-        std::println("[RENDER] Cleanup Error: {}", result.error().message());
-        sapp_quit();
-        return;
-    }
+    render::cleanup().expect("[RENDER] Cleanup Error");
+    audio::cleanup().expect("[AUDIO] Cleanup Error");
 }
 
 static void event(const sapp_event *event) {
