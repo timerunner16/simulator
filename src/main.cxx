@@ -37,14 +37,9 @@ static Option<GfxState> gfx = {};
 struct AudioState {
     Shared<audio::effects::Mixer> mixer;
     Shared<audio::effects::Compressor> compressor;
-    Shared<audio::effects::Volume> wave1_gain;
-    Shared<audio::effects::Volume> wave2_gain;
-    Shared<audio::effects::Volume> wave3_gain;
-    Shared<audio::effects::Volume> wave4_gain;
-    Shared<audio::effects::Pan> wave1_pan;
-    Shared<audio::effects::Pan> wave2_pan;
-    Shared<audio::effects::Pan> wave3_pan;
-    Shared<audio::effects::Pan> wave4_pan;
+    Array<Shared<audio::effects::Pause>, 4> wave_pauses;
+    Array<Shared<audio::effects::Volume>, 4> wave_gains;
+    Array<Shared<audio::effects::Pan>, 4> wave_pans;
     audio::playback::PlaybackData playback_data;
 } audio_state;
 
@@ -140,24 +135,36 @@ static void init(void) {
 
     audio::init().expect("[AUDIO] Init Error");
 
-    audio_state.mixer = Shared<audio::effects::Mixer>::create();
-    audio_state.wave1_gain = audio::effects::Volume::of(
-        Shared<audio::generators::SineWave>::create(440.0f, 0.f, 0.25f), 0.0f);
-    audio_state.wave2_gain = audio::effects::Volume::of(
-        Shared<audio::generators::SawtoothWave>::create(440.0f, 0.f, 0.25f), 0.0f);
-    audio_state.wave3_gain = audio::effects::Volume::of(
-        Shared<audio::generators::SquareWave>::create(440.0f, 0.f, 0.25f), 0.0f);
-    audio_state.wave4_gain = audio::effects::Volume::of(
-        Shared<audio::generators::TriangleWave>::create(440.0f, 0.f, 0.25f), 0.0f);
-    audio_state.wave1_pan = audio::effects::Pan::of(audio_state.wave1_gain, 0.5f);
-    audio_state.wave2_pan = audio::effects::Pan::of(audio_state.wave2_gain, 0.5f);
-    audio_state.wave3_pan = audio::effects::Pan::of(audio_state.wave3_gain, 0.5f);
-    audio_state.wave4_pan = audio::effects::Pan::of(audio_state.wave4_gain, 0.5f);
-    audio_state.mixer->add(audio_state.wave1_pan);
-    audio_state.mixer->add(audio_state.wave2_pan);
-    audio_state.mixer->add(audio_state.wave3_pan);
-    audio_state.mixer->add(audio_state.wave4_pan);
-    audio_state.compressor = audio::effects::Compressor::of(audio_state.mixer, 1.f, 1.f, 0.05f);
+    {
+        using namespace audio;
+        using namespace audio::effects;
+        using namespace audio::generators;
+        audio_state.mixer = Shared<Mixer>::create();
+        audio_state.wave_pauses = {
+            Pause::of(Shared<SineWave>::create(440.0f, 0.f, 0.25f), true),
+            Pause::of(Shared<SawtoothWave>::create(440.0f, 0.f, 0.25f), true),
+            Pause::of(Shared<SquareWave>::create(440.0f, 0.f, 0.25f), true),
+            Pause::of(Shared<TriangleWave>::create(440.0f, 0.f, 0.25f), true),
+        };
+        audio_state.wave_gains = {
+            Volume::of(audio_state.wave_pauses[0], 0.0f),
+            Volume::of(audio_state.wave_pauses[1], 0.0f),
+            Volume::of(audio_state.wave_pauses[2], 0.0f),
+            Volume::of(audio_state.wave_pauses[3], 0.0f),
+        };
+        audio_state.wave_pans = {
+            Pan::of(audio_state.wave_gains[0], 0.5f),
+            Pan::of(audio_state.wave_gains[1], 0.5f),
+            Pan::of(audio_state.wave_gains[2], 0.5f),
+            Pan::of(audio_state.wave_gains[3], 0.5f),
+        };
+        audio_state.mixer->add(audio_state.wave_pans[0]);
+        audio_state.mixer->add(audio_state.wave_pans[1]);
+        audio_state.mixer->add(audio_state.wave_pans[2]);
+        audio_state.mixer->add(audio_state.wave_pans[3]);
+        audio_state.compressor = audio::effects::Compressor::of(audio_state.mixer, 0.f, 1.f, 0.f);
+    }
+
     audio::set_output(Shared<audio::Channel>::create(audio_state.compressor));
 
     audio_state.playback_data.in_channels = 1;
@@ -241,24 +248,31 @@ static void frame(void) {
     if (ImGui::Begin("Audio Control")) {
         static f32 wave_gains[4] = {0.f, 0.f, 0.f, 0.f};
         static f32 wave_pans[4] = {0.5f, 0.5f, 0.5f, 0.5f};
-        ImGui::SliderFloat4("Wave Gains", wave_gains, 0.f, 1.f);
+        ImGui::SliderFloat4("Wave Gains", wave_gains, -60.f, 20.f, "%.2fdB",
+                            ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_NoRoundToFormat);
         ImGui::SliderFloat4("Wave Pans", wave_pans, 0.f, 1.f);
         static f32 compressor_threshold = 0.5f;
         static f32 compressor_ratio = 1.f;
         static f32 compressor_knee = 0.1f;
-        ImGui::SliderFloat("Compressor Threshold", &compressor_threshold, 0.f, 1.f);
+        ImGui::SliderFloat("Compressor Threshold", &compressor_threshold, -60.f, 20.f, "%.2fdB",
+                           ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_NoRoundToFormat);
         ImGui::SliderFloat("Compressor Ratio", &compressor_ratio, 1.f, 20.f);
-        ImGui::SliderFloat("Compressor Knee", &compressor_knee, 0.f, 1.f);
+        ImGui::SliderFloat("Compressor Knee", &compressor_knee, -60.f, 20.f, "%.2fdB",
+                           ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_NoRoundToFormat);
         static bool play = false;
         ImGui::Checkbox("Play", &play);
-        audio_state.wave1_gain->set_gain(wave_gains[0] * play);
-        audio_state.wave2_gain->set_gain(wave_gains[1] * play);
-        audio_state.wave3_gain->set_gain(wave_gains[2] * play);
-        audio_state.wave4_gain->set_gain(wave_gains[3] * play);
-        audio_state.wave1_pan->set_pan(wave_pans[0]);
-        audio_state.wave2_pan->set_pan(wave_pans[1]);
-        audio_state.wave3_pan->set_pan(wave_pans[2]);
-        audio_state.wave4_pan->set_pan(wave_pans[3]);
+        audio_state.wave_pauses[0]->set_paused(!play);
+        audio_state.wave_pauses[1]->set_paused(!play);
+        audio_state.wave_pauses[2]->set_paused(!play);
+        audio_state.wave_pauses[3]->set_paused(!play);
+        audio_state.wave_gains[0]->set_gain(wave_gains[0]);
+        audio_state.wave_gains[1]->set_gain(wave_gains[1]);
+        audio_state.wave_gains[2]->set_gain(wave_gains[2]);
+        audio_state.wave_gains[3]->set_gain(wave_gains[3]);
+        audio_state.wave_pans[0]->set_pan(wave_pans[0]);
+        audio_state.wave_pans[1]->set_pan(wave_pans[1]);
+        audio_state.wave_pans[2]->set_pan(wave_pans[2]);
+        audio_state.wave_pans[3]->set_pan(wave_pans[3]);
         audio_state.compressor->set_threshold(compressor_threshold);
         audio_state.compressor->set_ratio(compressor_ratio);
         audio_state.compressor->set_knee(compressor_knee);
@@ -312,7 +326,9 @@ static void frame(void) {
                 break;
             }
         }
-        String s = std::format("Max: {:.3f} | Min: {:.3f}", max, min);
+        String s =
+            std::format("Max: {:.3f} ({:.3f}dB) | Min: {:.3f} ({:.3f}dB)", max,
+                        audio::lin_to_db(std::abs(max)), min, audio::lin_to_db(std::abs(min)));
         f32 height = std::max(ImGui::GetContentRegionAvail().y, 80.f);
         usize count = output.size() - start < sample_count ? output.size() - start : sample_count;
         ImGui::PlotLines("Output", output.data() + start, count, 0, s.c_str(), -1.0f, 1.0f,

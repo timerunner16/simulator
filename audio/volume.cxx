@@ -7,8 +7,8 @@
 #include "audio/audio.hxx"
 
 namespace audio::effects {
-Volume::Volume(Shared<Stream> source, f32 volume)
-    : m_source(std::move(source)), m_gain(volume), m_goal_gain(volume) {}
+Volume::Volume(Shared<Stream> source, f32 gain_db)
+    : m_source(std::move(source)), m_gain(db_to_lin(gain_db)), m_goal_gain(db_to_lin(gain_db)) {}
 
 usize Volume::read(float *buffer, usize count, usize out_channels) noexcept {
     std::lock_guard _guard(m_mutex);
@@ -23,17 +23,17 @@ usize Volume::read(float *buffer, usize count, usize out_channels) noexcept {
     return frames;
 }
 
-void Volume::set_gain(f32 volume) {
+void Volume::set_gain(f32 gain_db) {
     std::lock_guard _guard(m_mutex);
-    m_goal_gain = volume;
+    m_goal_gain = db_to_lin(gain_db);
 }
 
-f32 Volume::get_gain() {
+f32 Volume::get_gain() const {
     std::lock_guard _guard(m_mutex);
-    return m_gain;
+    return lin_to_db(m_gain);
 }
 
-Shared<Volume> Volume::of(Shared<Stream> source, f32 volume) {
-    return Shared<Volume>::create(std::move(source), volume);
+Shared<Volume> Volume::of(Shared<Stream> source, f32 gain_db) {
+    return Shared<Volume>::create(std::move(source), gain_db);
 }
 } // namespace audio::effects

@@ -7,6 +7,7 @@
 #ifndef simulator_audio_audio_hxx
 #define simulator_audio_audio_hxx
 
+#include <cmath>
 #include <core/core.hxx>
 
 #include <algorithm>
@@ -20,6 +21,16 @@ constexpr usize SAMPLE_RATE = 44100;
 constexpr usize BUFFER_FRAMES = 2048;
 
 static_assert(NUM_CHANNELS == 1 || NUM_CHANNELS == 2, "Mono or stereo audio only");
+
+constexpr f32 lin_to_db(f32 lin) {
+    return 10.f * std::log10(lin);
+}
+
+constexpr f32 db_to_lin(f32 db) {
+    if (db <= -60.f)
+        return 0.f;
+    return std::pow(10.f, db / 10.f);
+}
 
 class Stream {
   public:
@@ -158,20 +169,20 @@ class Pause : public Stream {
 
 class Volume : public Stream {
   private:
-    std::mutex m_mutex;
+    mutable std::mutex m_mutex;
     Shared<Stream> m_source;
 
     f32 m_gain;
     f32 m_goal_gain;
 
   public:
-    Volume(Shared<Stream> source, f32 volume);
+    Volume(Shared<Stream> source, f32 gain_db);
 
     usize read(f32 *buffer, usize count, usize out_channels) noexcept;
-    void set_gain(f32 volume);
-    f32 get_gain();
+    void set_gain(f32 gain_db);
+    f32 get_gain() const;
 
-    static Shared<Volume> of(Shared<Stream> source, f32 volume);
+    static Shared<Volume> of(Shared<Stream> source, f32 gain_db);
 };
 
 class Pan : public Stream {
@@ -205,18 +216,18 @@ class Compressor : public Stream {
     f32 m_goal_knee;
 
   public:
-    Compressor(Shared<Stream> source, f32 threshold, f32 ratio, f32 knee);
+    Compressor(Shared<Stream> source, f32 threshold_db, f32 ratio, f32 knee_db);
 
     usize read(f32 *buffer, usize count, usize out_channels) noexcept;
 
-    void set_threshold(f32 threshold) noexcept;
+    void set_threshold(f32 threshold_db) noexcept;
     void set_ratio(f32 ratio) noexcept;
-    void set_knee(f32 ratio) noexcept;
+    void set_knee(f32 knee_db) noexcept;
     f32 get_threshold() noexcept;
     f32 get_ratio() noexcept;
     f32 get_knee() noexcept;
 
-    static Shared<Compressor> of(Shared<Stream> source, f32 threshold, f32 ratio, f32 knee);
+    static Shared<Compressor> of(Shared<Stream> source, f32 threshold_db, f32 ratio, f32 knee_db);
 };
 }; // namespace effects
 

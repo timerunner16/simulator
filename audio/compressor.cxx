@@ -8,9 +8,10 @@
 #include <cmath>
 
 namespace audio::effects {
-Compressor::Compressor(Shared<Stream> source, f32 threshold, f32 ratio, f32 knee)
-    : m_source(std::move(source)), m_threshold(threshold), m_goal_threshold(threshold),
-      m_ratio(ratio), m_goal_ratio(ratio), m_knee(knee), m_goal_knee(knee) {}
+Compressor::Compressor(Shared<Stream> source, f32 threshold_db, f32 ratio, f32 knee_db)
+    : m_source(std::move(source)), m_threshold(db_to_lin(threshold_db)),
+      m_goal_threshold(db_to_lin(threshold_db)), m_ratio(ratio), m_goal_ratio(ratio),
+      m_knee(db_to_lin(knee_db)), m_goal_knee(db_to_lin(knee_db)) {}
 
 usize Compressor::read(float *buffer, usize count, usize out_channels) noexcept {
     std::lock_guard _guard(m_mutex);
@@ -40,9 +41,9 @@ usize Compressor::read(float *buffer, usize count, usize out_channels) noexcept 
     return frames;
 }
 
-void Compressor::set_threshold(f32 threshold) noexcept {
+void Compressor::set_threshold(f32 threshold_db) noexcept {
     std::lock_guard _guard(m_mutex);
-    m_goal_threshold = threshold;
+    m_goal_threshold = db_to_lin(threshold_db);
 }
 
 void Compressor::set_ratio(f32 ratio) noexcept {
@@ -50,14 +51,14 @@ void Compressor::set_ratio(f32 ratio) noexcept {
     m_goal_ratio = ratio;
 }
 
-void Compressor::set_knee(f32 knee) noexcept {
+void Compressor::set_knee(f32 knee_db) noexcept {
     std::lock_guard _guard(m_mutex);
-    m_goal_knee = knee;
+    m_goal_knee = db_to_lin(knee_db);
 }
 
 f32 Compressor::get_threshold() noexcept {
     std::lock_guard _guard(m_mutex);
-    return m_threshold;
+    return lin_to_db(m_threshold);
 }
 
 f32 Compressor::get_ratio() noexcept {
@@ -67,10 +68,10 @@ f32 Compressor::get_ratio() noexcept {
 
 f32 Compressor::get_knee() noexcept {
     std::lock_guard _guard(m_mutex);
-    return m_knee;
+    return lin_to_db(m_knee);
 }
 
-Shared<Compressor> Compressor::of(Shared<Stream> source, f32 threshold, f32 ratio, f32 knee) {
-    return Shared<Compressor>::create(std::move(source), threshold, ratio, knee);
+Shared<Compressor> Compressor::of(Shared<Stream> source, f32 threshold_db, f32 ratio, f32 knee_db) {
+    return Shared<Compressor>::create(std::move(source), threshold_db, ratio, knee_db);
 }
 } // namespace audio::effects
