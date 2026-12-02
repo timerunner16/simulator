@@ -391,9 +391,10 @@ Result<Pipeline> Pipeline::create(_attrSlotEnumFn attr_slot_enum_fn,
         return Err(PipelineError::pipeline_failed);
     }
 
-    _ProgramLayout program_layout = TRY(
-        _ProgramLayout::create(attr_slot_enum_fn, tex_slot_enum_fn, smp_slot_enum_fn,
-                               ub_slot_enum_fn, ub_size_enum_fn, u_offset_enum_fn, u_desc_enum_fn));
+    TRY_VAR(program_layout,
+            _ProgramLayout::create(attr_slot_enum_fn, tex_slot_enum_fn, smp_slot_enum_fn,
+                                   ub_slot_enum_fn, ub_size_enum_fn, u_offset_enum_fn,
+                                   u_desc_enum_fn));
 
     return Pipeline(Unique<const sg_pipeline>::create(pipeline), program_layout);
 }
@@ -463,9 +464,9 @@ Result<Framebuffer> Framebuffer::create(const Vec2 &dims) {
     if (dims.x < 0 || dims.y < 0)
         return Err(FramebufferError::invalid_dimensions);
 
-    auto color = TRY(Image::create_empty_color(dims));
+    TRY_VAR(color, Image::create_empty_color(dims));
 
-    auto depth = TRY(Image::create_empty_depth(dims));
+    TRY_VAR(depth, Image::create_empty_depth(dims));
 
     return Framebuffer(Unique<Image>::create(std::move(color)),
                        Unique<Image>::create(std::move(depth)), dims);
