@@ -8,6 +8,7 @@
 #define simulator_core_type_monad_hxx
 
 #include "container.hxx"
+#include <exception>
 #include <expected>
 #include <functional>
 #include <optional>
@@ -19,7 +20,7 @@ template <class T> class Option : public std::optional<T> {
   public:
     using std::optional<T>::optional;
 
-    T &&expect(const String &prepend_msg) noexcept {
+    constexpr T &&expect(const String &prepend_msg) noexcept {
         if (!this->has_value()) {
             std::println("{}", prepend_msg);
             std::println("Aborting process.");
@@ -28,7 +29,7 @@ template <class T> class Option : public std::optional<T> {
         return std::move(**this);
     }
 
-    T &&unwrap() noexcept {
+    constexpr T &&unwrap() noexcept {
         if (!this->has_value()) {
             std::println("Unwrap called on an Option.");
             std::println("Aborting process.");
@@ -41,6 +42,24 @@ template <class T> class Option : public std::optional<T> {
 template <class T> class Option<T &> : public std::optional<std::reference_wrapper<T>> {
   public:
     using std::optional<std::reference_wrapper<T>>::optional;
+
+    constexpr T &expect(const String &prepend_msg) noexcept {
+        if (!this->has_value()) {
+            std::println("{}", prepend_msg);
+            std::println("Aborting process.");
+            std::terminate();
+        }
+        return **this;
+    }
+
+    constexpr T &unwrap() noexcept {
+        if (!this->has_value()) {
+            std::println("Unwrap called on an Option.");
+            std::println("Aborting process.");
+            std::terminate();
+        }
+        return **this;
+    }
 };
 
 using ErrCode = std::error_code;
@@ -50,11 +69,11 @@ template <class T> class Result : public std::expected<T, ErrCode> {
   public:
     using std::expected<T, ErrCode>::expected;
 
-    auto expect(const String &prepend_msg) noexcept -> decltype(auto) {
+    constexpr auto expect(const String &prepend_msg) noexcept {
         if (!this->has_value()) {
             std::println("{}: {}", prepend_msg, this->error().message());
             std::println("Aborting process.");
-            std::abort();
+            std::terminate();
         }
         using res_type = std::remove_cvref_t<decltype(*this)>;
         if constexpr (!std::is_void_v<typename res_type::value_type>) {
@@ -62,16 +81,39 @@ template <class T> class Result : public std::expected<T, ErrCode> {
         }
     }
 
-    auto unwrap() noexcept -> decltype(auto) {
+    constexpr auto unwrap() noexcept {
         if (!this->has_value()) {
             std::println("Unwrap called on an error: {}", this->error().message());
             std::println("Aborting process.");
-            std::abort();
+            std::terminate();
         }
         using res_type = std::remove_cvref_t<decltype(*this)>;
         if constexpr (!std::is_void_v<typename res_type::value_type>) {
             return std::move(**this);
         }
+    }
+};
+
+template <class T> class Result<T &> : public std::expected<std::reference_wrapper<T>, ErrCode> {
+  public:
+    using std::expected<std::reference_wrapper<T>, ErrCode>::expected;
+
+    constexpr T &expect(const String &prepend_msg) noexcept {
+        if (!this->has_value()) {
+            std::println("{}: {}", prepend_msg, this->error().message());
+            std::println("Aborting process.");
+            std::terminate();
+        }
+        return **this;
+    }
+
+    constexpr T &unwrap() noexcept {
+        if (!this->has_value()) {
+            std::println("Unwrap called on an error: {}", this->error().message());
+            std::println("Aborting process.");
+            std::terminate();
+        }
+        return **this;
     }
 };
 
@@ -179,18 +221,15 @@ using Err = std::unexpected<ErrCode>;
     }                                                                                              \
     ERRCODEMAKER_OPENNS_N(depth, __VA_ARGS__)
 
-#define TRY(failable)                                                                              \
-    ({                                                                                             \
-        auto &&result = (failable);                                                                \
-        if (!result.has_value())                                                                   \
-            return Err(result.error());                                                            \
-        [](auto &&res) -> decltype(auto) {                                                         \
-            using res_type = std::remove_cvref_t<decltype(res)>;                                   \
-            if constexpr (!std::is_void_v<typename res_type::value_type>) {                        \
-                return std::move(*res);                                                            \
-            }                                                                                      \
-        }(result);                                                                                 \
-    })
+#define CONCAT(p, s) p##s
+#define CONCAT2(p, s) CONCAT(p, s)
+#define UNIQUE CONCAT2(_unique_, __LINE__)
+
+#define TRY_VAR(var, failable)                                                                     \
+    auto &&UNIQUE = (failable);                                                                    \
+    if (!UNIQUE.has_value())                                                                       \
+        return Err(UNIQUE.error());                                                                \
+    auto var = std::move(*UNIQUE)
 } // namespace core
 
 #endif
