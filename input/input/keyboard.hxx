@@ -6,8 +6,6 @@
 
 #include <core/core.hxx>
 
-#include "raw_input.hxx"
-
 #include "sokol_app.h"
 
 #ifndef simulator_input_keyboard_hxx

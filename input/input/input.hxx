@@ -32,8 +32,6 @@ void process() {
 #ifndef simulator_input_input_hxx
 #define simulator_input_input_hxx
 
-#include "raw_input.hxx"
-
 #include "keyboard.hxx"
 
 #endif
