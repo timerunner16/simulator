@@ -83,6 +83,8 @@ target_include_directories(render INTERFACE render)
 
 add_library(input STATIC
 	input/input.cxx)
+target_link_libraries(input PUBLIC core)
+target_link_libraries(input PUBLIC sokol)
 target_include_directories(input INTERFACE input)
 
 add_library(fileaccess STATIC
