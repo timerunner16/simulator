@@ -222,6 +222,7 @@ static void init(void) {
 
 static void frame(void) {
     input::Keyboard::get().refresh();
+    input::Gamepad::get(0).refresh();
 
     simgui_frame_desc_t imgui_fdesc{
         .width = sapp_width(),
@@ -248,11 +249,30 @@ static void frame(void) {
     }
     ImGui::End();
 
-    if (input::Keyboard::get().down(input::Key::key_space)) {
-        ImGui::Begin("Holy heck Lois");
-        ImGui::Text("Petah the [space] key is here");
-        ImGui::End();
+    if (ImGui::Begin("Input")) {
+        ImGui::Text("Connected: %d", input::Gamepad::get(0).connected());
+        if (input::Keyboard::get().down(input::Key::key_space)) {
+            ImGui::Text("Space pressed");
+        }
+        if (input::Gamepad::get(0).down(input::ButtonName::LeftBottom)) {
+            ImGui::Text("LeftBottom pressed");
+        }
+        if (ImGui::BeginChild("Axes (0, 1)")) {
+            f32 x = input::Gamepad::get(0).axis(input::AxisName::LeftHorizontal);
+            f32 y = input::Gamepad::get(0).axis(input::AxisName::LeftVertical);
+            ImGui::Text("Axis 0: %.3f", x);
+            ImGui::Text("Axis 1: %.3f", y);
+            ImDrawList *draw_list = ImGui::GetWindowDrawList();
+            ImU32 col_a = ImGui::GetColorU32(IM_COL32(0, 0, 0, 255));
+            ImU32 col_b = ImGui::GetColorU32(IM_COL32(255, 255, 255, 255));
+            const Vec2 p = ImGui::GetCursorScreenPos();
+            draw_list->AddRectFilled(p + Vec2(0, 0), p + Vec2(80, 80), col_a);
+            draw_list->AddCircleFilled(p + Vec2(40.f + x * 40.f, 40.f + y * 40.f), 8.f, col_b);
+            ImGui::Dummy(Vec2(80, 80));
+        }
+        ImGui::EndChild();
     }
+    ImGui::End();
 
     if (ImGui::Begin("Audio Control")) {
         static f32 wave_gains[4] = {0.f, 0.f, 0.f, 0.f};
