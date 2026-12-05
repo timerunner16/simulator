@@ -12,6 +12,7 @@
 #include <sol/sol.hpp>
 
 #include <audio/audio.hxx>
+#include <input/input.hxx>
 #include <render/render.hxx>
 
 #include "shaders/color.glsl.h"
@@ -220,6 +221,8 @@ static void init(void) {
 }
 
 static void frame(void) {
+    input::Keyboard::get().refresh();
+
     simgui_frame_desc_t imgui_fdesc{
         .width = sapp_width(),
         .height = sapp_height(),
@@ -244,6 +247,12 @@ static void frame(void) {
                      ImVec2(s * ar, s));
     }
     ImGui::End();
+
+    if (input::Keyboard::get().down(input::Key::key_space)) {
+        ImGui::Begin("Holy heck Lois");
+        ImGui::Text("Petah the [space] key is here");
+        ImGui::End();
+    }
 
     if (ImGui::Begin("Audio Control")) {
         static f32 wave_gains[4] = {0.f, 0.f, 0.f, 0.f};
@@ -378,6 +387,7 @@ static void cleanup(void) {
 
 static void event(const sapp_event *event) {
     simgui_handle_event(event);
+    input::Keyboard::get().process_event(*event);
     if (event->type == SAPP_EVENTTYPE_KEY_DOWN) {
         if (event->modifiers & SAPP_MODIFIER_ALT && event->key_code == SAPP_KEYCODE_ENTER)
             sapp_toggle_fullscreen();
