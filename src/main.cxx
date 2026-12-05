@@ -251,7 +251,7 @@ static void frame(void) {
 
     if (ImGui::Begin("Input")) {
         ImGui::Text("Connected: %d", input::Gamepad::get(0).connected());
-        if (input::Keyboard::get().down(input::Key::key_space)) {
+        if (input::Keyboard::get().down(input::Key::Space)) {
             ImGui::Text("Space pressed");
         }
         if (input::Gamepad::get(0).down(input::ButtonName::LeftBottom)) {
