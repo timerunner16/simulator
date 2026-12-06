@@ -56,13 +56,6 @@ Vec2 operator*(const Mat2 &lhs, const Vec2 &rhs) {
     };
 }
 
-Vec2 operator*(const Vec2 &lhs, const Mat2 &rhs) {
-    return {
-        lhs.x * rhs[0][0] + lhs.y * rhs[1][0],
-        lhs.x * rhs[0][1] + lhs.y * rhs[1][1],
-    };
-}
-
 Mat2 operator*(const Mat2 &lhs, const f32 rhs) {
     return {lhs[0] * rhs, lhs[1] * rhs};
 }

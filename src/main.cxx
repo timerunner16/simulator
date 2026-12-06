@@ -16,6 +16,7 @@
 #include <render/render.hxx>
 
 #include "shaders/color.glsl.h"
+#include "shaders/flatshaded.glsl.h"
 #include "shaders/test.glsl.h"
 
 using namespace core;
@@ -25,10 +26,9 @@ struct GfxState {
     render::Framebuffer framebuffer;
     render::Mesh color_mesh;
     render::Mesh white_mesh;
-    Shared<render::Pipeline> tex_pipeline;
-    Shared<render::Pipeline> color_pipeline;
     render::Material tex_material;
     render::Material color_material;
+    render::Material flatshaded_material;
     Shared<render::Image> image;
     Shared<render::Sampler> sampler;
 };
@@ -51,9 +51,27 @@ struct lua_state_t {
     sol::state state;
 } lua;
 
+struct GuiState {
+    bool demo = false;
+    bool console = false;
+    bool audio_control = false;
+    bool input = false;
+    bool matrices = false;
+    bool viewport = false;
+} gui_state;
+
+static f32 game_time;
+static Vec3 camera_position;
+static f32 camera_rotation;
+
 static void lua_print(sol::variadic_args va);
 static void reset_lua_state();
+static void show_menu();
 static void show_console();
+static void show_audio_control();
+static void show_input();
+static void show_matrices(const Mat4 &model, const Mat4 &view, const Mat4 &projection);
+static Option<Vec2> show_viewport();
 static void init(void);
 static void frame(void);
 static void event(const sapp_event *event);
@@ -82,7 +100,7 @@ static void reset_lua_state() {
 
 // Display the Lua console with multi-line input, output, and controls
 static void show_console() {
-    if (ImGui::Begin("Lua Test Console")) {
+    if (ImGui::Begin("Lua Test Console", &gui_state.console)) {
         // World's worst code editor
         ImGui::InputTextMultiline("Script Input", lua.console_buf.data(), lua.console_buf.size(),
                                   ImVec2(0, 0), ImGuiInputTextFlags_AllowTabInput);
@@ -191,14 +209,16 @@ static void init(void) {
         render::Pipeline::create(PIPELINE_CREATE_ARGS(test, test, sg_query_backend())).unwrap());
     auto color_pipeline = Shared<render::Pipeline>::create(
         render::Pipeline::create(PIPELINE_CREATE_ARGS(color, color, sg_query_backend())).unwrap());
+    auto flatshaded_pipeline = Shared<render::Pipeline>::create(
+        render::Pipeline::create(PIPELINE_CREATE_ARGS(flatshaded, flatshaded, sg_query_backend()))
+            .unwrap());
     GfxState state = GfxState{
         .framebuffer = render::Framebuffer::create({512, 512}).unwrap(),
         .color_mesh = render::Mesh::create_quad(Vec3(-0.5f, -0.5f, 0), Vec2(1.f), true).unwrap(),
-        .white_mesh = render::Mesh::create_quad(Vec3(-1.f, -1.f, 0), Vec2(2.f), false).unwrap(),
-        .tex_pipeline = tex_pipeline,
-        .color_pipeline = color_pipeline,
+        .white_mesh = render::Mesh::create_plane(Vec3(-4.f, -1.f, -4.f), Vec2(8.f), false).unwrap(),
         .tex_material = render::Material::create(tex_pipeline).unwrap(),
         .color_material = render::Material::create(color_pipeline).unwrap(),
+        .flatshaded_material = render::Material::create(flatshaded_pipeline).unwrap(),
         .image = std::make_shared<render::Image>(render::Image::create_xor().unwrap()),
         .sampler = std::make_shared<render::Sampler>(
             render::Sampler::create(render::Sampler::Filter::NEAREST,
@@ -218,63 +238,29 @@ static void init(void) {
     ImGui::GetIO().Fonts->AddFontDefaultVector();
 
     reset_lua_state();
+
+    camera_position = {0.f, 0.f, 0.f};
+    camera_rotation = 0.f;
+    game_time = 0.f;
 }
 
-static void frame(void) {
-    input::Keyboard::get().refresh();
-    input::Gamepad::get(0).refresh();
-
-    simgui_frame_desc_t imgui_fdesc{
-        .width = sapp_width(),
-        .height = sapp_height(),
-        .delta_time = sapp_frame_duration(),
-        .dpi_scale = sapp_dpi_scale(),
-    };
-    simgui_new_frame(&imgui_fdesc);
-
-    ImGui::DockSpaceOverViewport(0, nullptr, ImGuiDockNodeFlags_PassthruCentralNode);
-    ImGui::ShowDemoWindow();
-
-    show_console();
-
-    if (ImGui::Begin("Viewport")) {
-        f32 ar = gfx->framebuffer.get_size().y / gfx->framebuffer.get_size().x;
-        Vec2 region = ImGui::GetContentRegionAvail();
-        f32 s = std::min(region.x / ar, region.y);
-        Vec2 size(s * ar, s);
-        Vec2 pos = ImGui::GetCursorPos();
-        ImGui::SetCursorPos(pos + (region - size) * 0.5f);
-        ImGui::Image(simgui_imtextureid(gfx->framebuffer._get_color()->_get_tex_view()),
-                     ImVec2(s * ar, s));
+void show_menu() {
+    if (ImGui::BeginMainMenuBar()) {
+        if (ImGui::BeginMenu("Windows")) {
+            ImGui::MenuItem("Demo", nullptr, &gui_state.demo);
+            ImGui::MenuItem("Console", nullptr, &gui_state.console);
+            ImGui::MenuItem("Audio Control", nullptr, &gui_state.audio_control);
+            ImGui::MenuItem("Input", nullptr, &gui_state.input);
+            ImGui::MenuItem("Matrices", nullptr, &gui_state.matrices);
+            ImGui::MenuItem("Viewport", nullptr, &gui_state.viewport);
+            ImGui::EndMenu();
+        }
+        ImGui::EndMainMenuBar();
     }
-    ImGui::End();
+}
 
-    if (ImGui::Begin("Input")) {
-        ImGui::Text("Connected: %d", input::Gamepad::get(0).connected());
-        if (input::Keyboard::get().down(input::Key::Space)) {
-            ImGui::Text("Space pressed");
-        }
-        if (input::Gamepad::get(0).down(input::ButtonName::LeftBottom)) {
-            ImGui::Text("LeftBottom pressed");
-        }
-        if (ImGui::BeginChild("Axes (0, 1)")) {
-            f32 x = input::Gamepad::get(0).axis(input::AxisName::LeftHorizontal);
-            f32 y = input::Gamepad::get(0).axis(input::AxisName::LeftVertical);
-            ImGui::Text("Axis 0: %.3f", x);
-            ImGui::Text("Axis 1: %.3f", y);
-            ImDrawList *draw_list = ImGui::GetWindowDrawList();
-            ImU32 col_a = ImGui::GetColorU32(IM_COL32(0, 0, 0, 255));
-            ImU32 col_b = ImGui::GetColorU32(IM_COL32(255, 255, 255, 255));
-            const Vec2 p = ImGui::GetCursorScreenPos();
-            draw_list->AddRectFilled(p + Vec2(0, 0), p + Vec2(80, 80), col_a);
-            draw_list->AddCircleFilled(p + Vec2(40.f + x * 40.f, 40.f + y * 40.f), 8.f, col_b);
-            ImGui::Dummy(Vec2(80, 80));
-        }
-        ImGui::EndChild();
-    }
-    ImGui::End();
-
-    if (ImGui::Begin("Audio Control")) {
+void show_audio_control() {
+    if (ImGui::Begin("Audio Control", &gui_state.audio_control)) {
         static f32 wave_gains[4] = {0.f, 0.f, 0.f, 0.f};
         static f32 wave_pans[4] = {0.5f, 0.5f, 0.5f, 0.5f};
         ImGui::SliderFloat4("Wave Gains", wave_gains, -60.f, 20.f, "%.2fdB",
@@ -364,29 +350,133 @@ static void frame(void) {
                          ImVec2(0, height));
     }
     ImGui::End();
+}
 
-    render::PassOpt frame_opt{
-        .clear_color = Vec4{0.5f, 0.5f, 0.5f, 1.0f},
-          .framebuffer = gfx->framebuffer
+Option<Vec2> show_viewport() {
+    Option<Vec2> size;
+    if (ImGui::Begin("Viewport", &gui_state.viewport)) {
+        ImGui::Text("Size: {%.0f, %.0f}", gfx->framebuffer.get_size().x,
+                    gfx->framebuffer.get_size().y);
+        ImGui::Text("Aspect: %.3f", gfx->framebuffer.get_aspect());
+        Vec2 region = ImGui::GetContentRegionAvail();
+        ImGui::Image(simgui_imtextureid(gfx->framebuffer._get_color()->_get_tex_view()), region);
+        size = region;
+    }
+    ImGui::End();
+    return size;
+}
+
+void show_input() {
+    if (ImGui::Begin("Input", &gui_state.input)) {
+        ImGui::Text("Connected: %d", input::Gamepad::get(0).connected());
+        if (input::Keyboard::get().down(input::Key::Space)) {
+            ImGui::Text("Space pressed");
+        }
+        if (input::Gamepad::get(0).down(input::ButtonName::LeftBottom)) {
+            ImGui::Text("LeftBottom pressed");
+        }
+        if (ImGui::BeginChild("Axes (0, 1)")) {
+            f32 x = input::Gamepad::get(0).axis(input::AxisName::LeftHorizontal);
+            f32 y = input::Gamepad::get(0).axis(input::AxisName::LeftVertical);
+            ImGui::Text("Axis 0: %.3f", x);
+            ImGui::Text("Axis 1: %.3f", y);
+            ImDrawList *draw_list = ImGui::GetWindowDrawList();
+            ImU32 col_a = ImGui::GetColorU32(IM_COL32(0, 0, 0, 255));
+            ImU32 col_b = ImGui::GetColorU32(IM_COL32(255, 255, 255, 255));
+            const Vec2 p = ImGui::GetCursorScreenPos();
+            draw_list->AddRectFilled(p + Vec2(0, 0), p + Vec2(80, 80), col_a);
+            draw_list->AddCircleFilled(p + Vec2(40.f + x * 40.f, 40.f + y * 40.f), 8.f, col_b);
+            ImGui::Dummy(Vec2(80, 80));
+            ImGui::Text("Camera: {%.3f, %.3f, %.3f}", camera_position.x, camera_position.y,
+                        camera_position.z);
+        }
+        ImGui::EndChild();
+    }
+    ImGui::End();
+}
+
+void show_matrices(const Mat4 &model, const Mat4 &view, const Mat4 &projection) {
+    if (ImGui::Begin("Matrices", &gui_state.matrices)) {
+        auto f = [](const Mat4 &mat, const char *name) {
+            ImGui::Text("Matrix %s: {", name);
+            ImGui::Text("  %.3f %.3f %.3f %.3f", mat[0][0], mat[0][1], mat[0][2], mat[0][3]);
+            ImGui::Text("  %.3f %.3f %.3f %.3f", mat[1][0], mat[1][1], mat[1][2], mat[1][3]);
+            ImGui::Text("  %.3f %.3f %.3f %.3f", mat[2][0], mat[2][1], mat[2][2], mat[2][3]);
+            ImGui::Text("  %.3f %.3f %.3f %.3f", mat[3][0], mat[3][1], mat[3][2], mat[3][3]);
+            ImGui::Text("}");
+        };
+        f(model, "Model");
+        f(view, "View");
+        f(projection, "Projection");
+    }
+    ImGui::End();
+}
+
+static void frame(void) {
+    input::Keyboard::get().refresh();
+    input::Gamepad::get(0).refresh();
+
+    simgui_frame_desc_t imgui_fdesc{
+        .width = sapp_width(),
+        .height = sapp_height(),
+        .delta_time = sapp_frame_duration(),
+        .dpi_scale = sapp_dpi_scale(),
     };
+    simgui_new_frame(&imgui_fdesc);
+
+    ImGui::DockSpaceOverViewport(0, nullptr, ImGuiDockNodeFlags_PassthruCentralNode);
+
+    game_time += sapp_frame_duration_unfiltered();
+    f32 deltatime = sapp_frame_duration_unfiltered();
+    input::Gamepad &gp = input::Gamepad::get(0);
+    input::Keyboard &kb = input::Keyboard::get();
+    Vec3 pos_input = Vec3(deadband(gp.axis(input::AxisName::LeftHorizontal), 0.1f),
+                          deadband(gp.axis(input::AxisName::RightVertical), 0.1f),
+                          deadband(gp.axis(input::AxisName::LeftVertical), 0.1f));
+    pos_input += Vec3(kb.axis(input::Key::D, input::Key::A), kb.axis(input::Key::E, input::Key::Q),
+                      kb.axis(input::Key::S, input::Key::W));
+    f32 rot_input = deadband(gp.axis(input::AxisName::RightVertical), 0.1f);
+    rot_input += kb.axis(input::Key::Left, input::Key::Right);
+
+    camera_position +=
+        deltatime * Vec3((rotate(Vec3(0.f, 1.f, 0.f), camera_rotation) * Vec4(pos_input, 1.f)));
+    camera_rotation += deltatime * rot_input;
+
+    f32 aspect = gfx->framebuffer.get_aspect();
+    Mat4 model = rotate(translate(Vec3(0.f, 0.f, 3.f)), Vec3(0.f, 1.f, 0.f), game_time);
+    Mat4 view = translate(rotate(Vec3(0.f, 1.f, 0.f), -camera_rotation), -camera_position);
+    Mat4 projection = perspective(1.047f, aspect, 0.05f, 20.f);
+
+    show_menu();
+    if (gui_state.demo)
+        ImGui::ShowDemoWindow();
+    if (gui_state.console)
+        show_console();
+    if (gui_state.audio_control)
+        show_audio_control();
+    if (gui_state.viewport)
+        if (auto size = show_viewport(); size)
+            gfx->framebuffer.resize(*size);
+    if (gui_state.input)
+        show_input();
+    if (gui_state.matrices)
+        show_matrices(model, view, projection);
+
+    render::PassOpt frame_opt{.clear_color = Vec4(0.5f, 0.5f, 0.5f, 1.0f),
+                              .framebuffer = gfx->framebuffer};
     render::pass(
-        []() {
-            f32 t = sapp_frame_count() / 120.0f;
-            f32 st = sinf(t);
-            f32 ct = cosf(t);
-            Mat2 ar = Mat2(gfx->framebuffer.get_size().y / gfx->framebuffer.get_size().x, 0, 0, 1);
+        [&]() {
+            gfx->flatshaded_material.set_texture(gfx->image, "tex0");
+            gfx->flatshaded_material.set_sampler(gfx->sampler, "smp0");
+            gfx->flatshaded_material.set_uniform(model, "vs_params", "model");
+            gfx->flatshaded_material.set_uniform(view, "vs_params", "view");
+            gfx->flatshaded_material.set_uniform(projection, "vs_params", "projection");
 
-            Mat4 rot_mvp = Mat4(ar * Mat2(ct, st, -st, ct));
-            gfx->color_material.set_uniform(rot_mvp, "vs_params", "mvp");
+            render::draw(gfx->flatshaded_material, gfx->color_mesh).unwrap();
 
-            render::draw(gfx->color_material, gfx->color_mesh).unwrap();
+            gfx->flatshaded_material.set_uniform(Mat4(), "vs_params", "model");
 
-            Mat4 scale_mvp = Mat4(0.5f * ar * Mat2(st));
-            gfx->tex_material.set_texture(gfx->image, "tex0");
-            gfx->tex_material.set_sampler(gfx->sampler, "smp0");
-            gfx->tex_material.set_uniform(scale_mvp, "vs_params", "mvp");
-
-            render::draw(gfx->tex_material, gfx->white_mesh).unwrap();
+            render::draw(gfx->flatshaded_material, gfx->white_mesh).unwrap();
         },
         frame_opt)
         .expect("[RENDER] Pass Error");

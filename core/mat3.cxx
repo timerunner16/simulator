@@ -58,8 +58,4 @@ Mat3 operator*(const Mat3 &lhs, const Mat3 &rhs) {
 Vec3 operator*(const Mat3 &lhs, const Vec3 &rhs) {
     return {lhs[0] * rhs.x + lhs[1] * rhs.y + lhs[2] * rhs.z};
 }
-
-Vec3 operator*(const Vec3 &lhs, const Mat3 &rhs) {
-    return {lhs.dot(rhs[0]), lhs.dot(rhs[1]), lhs.dot(rhs[2])};
-}
 } // namespace core

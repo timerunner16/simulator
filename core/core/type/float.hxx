@@ -22,6 +22,14 @@ inline f64 abs(const f64 n) {
 inline bool near(const f32 a, const f32 b, const f32 epsilon) {
     return abs(a - b) < epsilon;
 }
+
+inline f32 deadband(const f32 v, const f32 t) {
+    return abs(v) < t ? 0 : v;
+}
+
+inline f64 deadband(const f64 v, const f64 t) {
+    return abs(v) < t ? 0 : v;
+}
 } // namespace core
 
 #endif

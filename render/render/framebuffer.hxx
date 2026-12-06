@@ -33,8 +33,14 @@ class Framebuffer {
   public:
     static Result<Framebuffer> create(const Vec2 &dims);
 
+    Result<void> resize(const Vec2 &dims);
+
     Vec2 get_size() {
         return m_dims;
+    }
+
+    f32 get_aspect() {
+        return m_dims.x / m_dims.y;
     }
 
     const Shared<Image> _get_color() {

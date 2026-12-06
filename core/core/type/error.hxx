@@ -230,6 +230,11 @@ using Err = std::unexpected<ErrCode>;
     if (!UNIQUE.has_value())                                                                       \
         return Err(UNIQUE.error());                                                                \
     auto var = std::move(*UNIQUE)
+
+#define TRY_VOID(failable)                                                                         \
+    auto &&UNIQUE = (failable);                                                                    \
+    if (!UNIQUE.has_value())                                                                       \
+        return Err(UNIQUE.error());
 } // namespace core
 
 #endif

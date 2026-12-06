@@ -38,7 +38,8 @@ struct Vertex {
     Vec2 uv = {0, 0};
 
     static void fill_layout_attrs(sg_vertex_layout_state &layout) {
-        layout.buffers[0] = {.stride = 48, .step_func = SG_VERTEXSTEP_PER_VERTEX, .step_rate = 1};
+        layout.buffers[0] = {
+            .stride = sizeof(Vertex), .step_func = SG_VERTEXSTEP_PER_VERTEX, .step_rate = 1};
         layout.attrs[0] = {.buffer_index = 0, .offset = 0, .format = SG_VERTEXFORMAT_FLOAT3};
         layout.attrs[1] = {.buffer_index = 0, .offset = 12, .format = SG_VERTEXFORMAT_FLOAT3};
         layout.attrs[2] = {.buffer_index = 0, .offset = 24, .format = SG_VERTEXFORMAT_FLOAT4};
@@ -59,7 +60,8 @@ class Mesh {
           m_index_count(index_count) {};
 
   public:
-    static Result<Mesh> create_quad(Vec3 p, Vec2 s, bool colored);
+    static Result<Mesh> create_quad(const Vec3 &p, const Vec2 &s, bool colored);
+    static Result<Mesh> create_plane(const Vec3 &p, const Vec2 &s, bool colored);
 
     const sg_buffer _get_vertex_buffer() const {
         return *m_vertex_buffer;

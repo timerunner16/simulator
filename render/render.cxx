@@ -314,6 +314,34 @@ Result<Image> Image::create_empty_depth(const Vec2 &dims) {
                  Unique<const sg_view>::create(tex_view), dims);
 }
 
+Result<void> Image::resize(const Vec2 &dims) {
+    if (dims.x <= 0 || dims.y <= 0)
+        return Err(ImageError::invalid_dimensions);
+    if (m_dims.x == dims.x && m_dims.y == dims.y)
+        return {};
+
+    sg_image_desc image_desc = sg_query_image_desc(*m_image);
+
+    if (!image_desc.usage.color_attachment && !image_desc.usage.depth_stencil_attachment)
+        return Err(ImageError::image_failed);
+
+    image_desc.width = dims.x;
+    image_desc.height = dims.y;
+
+    sg_uninit_image(*m_image);
+    sg_init_image(*m_image, image_desc);
+
+    sg_view_desc att_view_desc = sg_query_view_desc(*m_att_view);
+    sg_uninit_view(*m_att_view);
+    sg_init_view(*m_att_view, att_view_desc);
+
+    sg_view_desc tex_view_desc = sg_query_view_desc(*m_tex_view);
+    sg_uninit_view(*m_tex_view);
+    sg_init_view(*m_tex_view, tex_view_desc);
+
+    return {};
+}
+
 Result<_ProgramLayout>
 _ProgramLayout::create(_attrSlotEnumFn attr_slot_enum_fn, _texSlotEnumFn tex_slot_enum_fn,
                        _smpSlotEnumFn smp_slot_enum_fn, _ubSlotEnumFn ub_slot_enum_fn,
@@ -384,6 +412,9 @@ Result<Pipeline> Pipeline::create(_attrSlotEnumFn attr_slot_enum_fn,
     pipeline_desc.shader = shader;
     pipeline_desc.colors[0] = {};
     pipeline_desc.index_type = SG_INDEXTYPE_UINT32;
+    pipeline_desc.depth.write_enabled = true;
+    pipeline_desc.depth.compare = SG_COMPAREFUNC_LESS_EQUAL;
+    pipeline_desc.depth.pixel_format = SG_PIXELFORMAT_DEPTH;
     Vertex::fill_layout_attrs(pipeline_desc.layout);
     const sg_pipeline pipeline = sg_make_pipeline(pipeline_desc);
     if (sg_query_pipeline_state(pipeline) != SG_RESOURCESTATE_VALID) {
@@ -421,13 +452,52 @@ Result<Sampler> Sampler::create(Filter filter, Border border, Wrap wrap) {
     return Sampler(Unique<const sg_sampler>::create(sampler));
 }
 
-Result<Mesh> Mesh::create_quad(Vec3 p, Vec2 s, bool colored) {
+Result<Mesh> Mesh::create_quad(const Vec3 &p, const Vec2 &s, bool colored) {
     f32 nc = colored ? 0.0f : 1.0f;
     std::array<Vertex, 4> vertices = {
         Vertex{                    p, {0, 0, -1},  {1.f, nc, nc, 1.f}, {0.f, 0.f}},
         Vertex{  p + Vec3{0, s.y, 0}, {0, 0, -1},  {nc, 1.f, nc, 1.f}, {0.f, 1.f}},
         Vertex{  p + Vec3{s.x, 0, 0}, {0, 0, -1},  {nc, nc, 1.f, 1.f}, {1.f, 0.f}},
         Vertex{p + Vec3{s.x, s.y, 0}, {0, 0, -1}, {1.f, 1.f, nc, 1.f}, {1.f, 1.f}},
+    };
+
+    std::array<u32, 6> indices = {
+        0, 2, 1, 1, 3, 2,
+    };
+
+    sg_buffer_desc vertex_buffer_desc = {};
+    vertex_buffer_desc.data =
+        sg_range{.ptr = vertices.data(), .size = sizeof(Vertex) * vertices.size()};
+    vertex_buffer_desc.usage.vertex_buffer = true;
+
+    const sg_buffer vertex_buffer = sg_make_buffer(vertex_buffer_desc);
+    if (sg_query_buffer_state(vertex_buffer) != SG_RESOURCESTATE_VALID) {
+        sg_destroy_buffer(vertex_buffer);
+        return Err(MeshError::vertex_buffer_failed);
+    }
+
+    sg_buffer_desc index_buffer_desc = {};
+    index_buffer_desc.data = sg_range{.ptr = indices.data(), .size = 4 * indices.size()};
+    index_buffer_desc.usage.index_buffer = true;
+
+    const sg_buffer index_buffer = sg_make_buffer(index_buffer_desc);
+    if (sg_query_buffer_state(index_buffer) != SG_RESOURCESTATE_VALID) {
+        sg_destroy_buffer(vertex_buffer);
+        sg_destroy_buffer(index_buffer);
+        return Err(MeshError::index_buffer_failed);
+    }
+
+    return Mesh(Unique<const sg_buffer>::create(vertex_buffer),
+                Unique<const sg_buffer>::create(index_buffer), indices.size());
+}
+
+Result<Mesh> Mesh::create_plane(const Vec3 &p, const Vec2 &s, bool colored) {
+    f32 nc = colored ? 0.0f : 1.0f;
+    std::array<Vertex, 4> vertices = {
+        Vertex(p, {0, 1, 0}, {1.f, nc, nc, 1.f}, {0.f, 0.f}),
+        Vertex(p + Vec3{0, 0, s.y}, {0, 1, 0}, {nc, 1.f, nc, 1.f}, {0.f, 1.f}),
+        Vertex(p + Vec3{s.x, 0, 0}, {0, 1, 0}, {nc, nc, 1.f, 1.f}, {1.f, 0.f}),
+        Vertex(p + Vec3{s.x, 0, s.y}, {0, 1, 0}, {1.f, 1.f, nc, 1.f}, {1.f, 1.f}),
     };
 
     std::array<u32, 6> indices = {
@@ -470,5 +540,18 @@ Result<Framebuffer> Framebuffer::create(const Vec2 &dims) {
 
     return Framebuffer(Unique<Image>::create(std::move(color)),
                        Unique<Image>::create(std::move(depth)), dims);
+}
+
+Result<void> Framebuffer::resize(const Vec2 &dims) {
+    if (dims.x == m_dims.x && dims.y == m_dims.y)
+        return {};
+    if (dims.x < 0 || dims.y < 0)
+        return Err(FramebufferError::invalid_dimensions);
+
+    TRY_VOID(m_color->resize(dims));
+    TRY_VOID(m_depth->resize(dims));
+    m_dims = dims;
+
+    return {};
 }
 } // namespace render
