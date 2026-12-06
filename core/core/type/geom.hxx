@@ -259,7 +259,6 @@ struct Mat2 {
 
     friend Mat2 operator*(const Mat2 &lhs, const Mat2 &rhs);
     friend Vec2 operator*(const Mat2 &lhs, const Vec2 &rhs);
-    friend Vec2 operator*(const Vec2 &lhs, const Mat2 &rhs);
     friend Mat2 operator*(const Mat2 &lhs, const f32 rhs);
     friend Mat2 operator*(const f32 lhs, const Mat2 &rhs);
 
@@ -295,7 +294,6 @@ struct Mat3 {
 
     friend Mat3 operator*(const Mat3 &lhs, const Mat3 &rhs);
     friend Vec3 operator*(const Mat3 &lhs, const Vec3 &rhs);
-    friend Vec3 operator*(const Vec3 &lhs, const Mat3 &rhs);
     friend Mat3 operator*(const Mat3 &lhs, const f32 rhs);
     friend Mat3 operator*(const f32 lhs, const Mat3 &rhs);
 
@@ -332,7 +330,6 @@ struct Mat4 {
 
     friend Mat4 operator*(const Mat4 &lhs, const Mat4 &rhs);
     friend Vec4 operator*(const Mat4 &lhs, const Vec4 &rhs);
-    friend Vec4 operator*(const Vec4 &lhs, const Mat4 &rhs);
     friend Mat4 operator*(const Mat4 &lhs, const f32 rhs);
     friend Mat4 operator*(const f32 lhs, const Mat4 &rhs);
 
@@ -344,6 +341,15 @@ struct Mat4 {
         return cols[i];
     }
 };
+
+Mat4 translate(const Mat4 &m, const Vec3 &v);
+Mat4 translate(const Vec3 &v);
+Mat4 rotate(const Mat4 &m, const Vec3 &a, const f32 t);
+Mat4 rotate(const Vec3 &a, const f32 t);
+Mat4 scale(const Mat4 &m, const Vec3 &v);
+Mat4 scale(const Vec3 &v);
+
+Mat4 perspective(const f32 fovy, const f32 aspect_ratio, const f32 near, const f32 far);
 } // namespace core
 
 #endif

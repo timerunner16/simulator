@@ -142,7 +142,8 @@ include(${sokol-tools-bin_SOURCE_DIR}/sokol_shaders.cmake)
 
 set(shadergen_sources
 	src/shaders/test.glsl
-	src/shaders/color.glsl)
+	src/shaders/color.glsl
+	src/shaders/flatshaded.glsl)
 set(shadergen_langs glsl300es:spirv_vk)
 add_library(shadergen INTERFACE)
 foreach (input IN LISTS shadergen_sources)

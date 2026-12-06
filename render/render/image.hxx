@@ -64,6 +64,8 @@ class Image {
         return *m_tex_view.get();
     }
 
+    Result<void> resize(const Vec2 &dims);
+
     static Result<Image> create_fill(const Vec2 &dims, u8 r, u8 g, u8 b, u8 a);
 
     static Result<Image> create_xor();
