@@ -4,8 +4,13 @@
 // build GLES3 on Emscripten to target WebGL2
 #define SOKOL_GLES3
 #else
-// build Vulkan elsewhere because its cool
+#ifdef DESKTOP_USE_VULKAN
+// build Vulkan on desktop because its cool
 #define SOKOL_VULKAN
+#else
+// build GLES3 on desktop for web compatibility
+#define SOKOL_GLES3
+#endif
 #endif
 
 // implement all sokol libraries

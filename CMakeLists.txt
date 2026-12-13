@@ -22,7 +22,6 @@ add_library(sokol STATIC
 if(LINUX)
 	set(THREADS_PREFER_PTHREAD_FLAG ON)
 	find_package(Threads REQUIRED)
-	find_package(Vulkan REQUIRED)
 	find_package(X11 REQUIRED)
 	find_package(PkgConfig REQUIRED)
 	pkg_check_modules(PULSEAUDIO REQUIRED IMPORTED_TARGET
@@ -31,10 +30,20 @@ if(LINUX)
 		X11::X11
 		X11::Xi
 		X11::Xcursor
-		Vulkan::Vulkan
 		PkgConfig::PULSEAUDIO
 		dl
 		m)
+	if (DESKTOP_USE_VULKAN)
+		find_package(Vulkan REQUIRED)
+		target_link_libraries(sokol INTERFACE
+			Vulkan::Vulkan)
+		target_compile_definitions(sokol PUBLIC DESKTOP_USE_VULKAN=1)
+	else()
+		find_package(OpenGL REQUIRED)
+		target_link_libraries(sokol INTERFACE
+			OpenGL::OpenGL
+			OpenGL::EGL)
+	endif()
 	target_link_libraries(sokol PUBLIC Threads::Threads)
 endif()
 if(MSVC)
@@ -143,7 +152,8 @@ include(${sokol-tools-bin_SOURCE_DIR}/sokol_shaders.cmake)
 set(shadergen_sources
 	src/shaders/test.glsl
 	src/shaders/color.glsl
-	src/shaders/flatshaded.glsl)
+	src/shaders/flatshaded.glsl
+	src/shaders/dirlight.glsl)
 set(shadergen_langs glsl300es:spirv_vk)
 add_library(shadergen INTERFACE)
 foreach (input IN LISTS shadergen_sources)

@@ -15,22 +15,24 @@
 #include <input/input.hxx>
 #include <render/render.hxx>
 
-#include "shaders/color.glsl.h"
+#include "shaders/dirlight.glsl.h"
 #include "shaders/flatshaded.glsl.h"
-#include "shaders/test.glsl.h"
 
 using namespace core;
 
 // Holder of graphics state objects
 struct GfxState {
     render::Framebuffer framebuffer;
+    render::Framebuffer dirlight_framebuffer;
     render::Mesh color_mesh;
     render::Mesh white_mesh;
-    render::Material tex_material;
-    render::Material color_material;
+    render::Mesh sphere_mesh;
+    render::Mesh rect_mesh;
     render::Material flatshaded_material;
+    render::Material dirlight_material;
     Shared<render::Image> image;
     Shared<render::Sampler> sampler;
+    Shared<render::Sampler> dirlight_sampler;
 };
 
 static Option<GfxState> gfx = {};
@@ -56,13 +58,19 @@ struct GuiState {
     bool console = false;
     bool audio_control = false;
     bool input = false;
-    bool matrices = false;
     bool viewport = false;
 } gui_state;
 
+struct FrameParams {
+    f32 time;
+    Vec3 sun_dir;
+    int light_count;
+    Vec4 lights[16];
+};
+
 static f32 game_time;
 static Vec3 camera_position;
-static f32 camera_rotation;
+static Vec2 camera_rotation;
 
 static void lua_print(sol::variadic_args va);
 static void reset_lua_state();
@@ -70,7 +78,6 @@ static void show_menu();
 static void show_console();
 static void show_audio_control();
 static void show_input();
-static void show_matrices(const Mat4 &model, const Mat4 &view, const Mat4 &projection);
 static Option<Vec2> show_viewport();
 static void init(void);
 static void frame(void);
@@ -205,26 +212,30 @@ static void init(void) {
         }
     }
 
-    auto tex_pipeline = Shared<render::Pipeline>::create(
-        render::Pipeline::create(PIPELINE_CREATE_ARGS(test, test, sg_query_backend())).unwrap());
-    auto color_pipeline = Shared<render::Pipeline>::create(
-        render::Pipeline::create(PIPELINE_CREATE_ARGS(color, color, sg_query_backend())).unwrap());
     auto flatshaded_pipeline = Shared<render::Pipeline>::create(
         render::Pipeline::create(PIPELINE_CREATE_ARGS(flatshaded, flatshaded, sg_query_backend()))
             .unwrap());
+    auto dirlight_pipeline = Shared<render::Pipeline>::create(
+        render::Pipeline::create(PIPELINE_CREATE_ARGS(dirlight, dirlight, sg_query_backend()))
+            .unwrap());
     GfxState state = GfxState{
         .framebuffer = render::Framebuffer::create({512, 512}).unwrap(),
+        .dirlight_framebuffer = render::Framebuffer::create({1024, 1024}).unwrap(),
         .color_mesh = render::Mesh::create_quad(Vec3(-0.5f, -0.5f, 0), Vec2(1.f), true).unwrap(),
         .white_mesh = render::Mesh::create_plane(Vec3(-4.f, -1.f, -4.f), Vec2(8.f), false).unwrap(),
-        .tex_material = render::Material::create(tex_pipeline).unwrap(),
-        .color_material = render::Material::create(color_pipeline).unwrap(),
+        .sphere_mesh = render::Mesh::create_sphere(Vec3(0.f, 1.f, 0.f), 0.5f).unwrap(),
+        .rect_mesh = render::Mesh::create_rect_prism(Vec3(-0.5f, -0.5f, -0.5f), Vec3(1.f)).unwrap(),
         .flatshaded_material = render::Material::create(flatshaded_pipeline).unwrap(),
+        .dirlight_material = render::Material::create(dirlight_pipeline).unwrap(),
         .image = std::make_shared<render::Image>(render::Image::create_xor().unwrap()),
         .sampler = std::make_shared<render::Sampler>(
             render::Sampler::create(render::Sampler::Filter::NEAREST,
-                                    render::Sampler::Border::BLACK, render::Sampler::Wrap::CLAMP)
+                                    render::Sampler::Border::BLACK, render::Sampler::Wrap::REPEAT)
                 .unwrap()),
-    };
+        .dirlight_sampler = std::make_shared<render::Sampler>(
+            render::Sampler::create(render::Sampler::Filter::NEAREST,
+                                    render::Sampler::Border::BLACK, render::Sampler::Wrap::CLAMP)
+                .unwrap())};
     gfx.emplace(std::move(state));
 
     simgui_desc_t imgui_desc{};
@@ -251,7 +262,6 @@ void show_menu() {
             ImGui::MenuItem("Console", nullptr, &gui_state.console);
             ImGui::MenuItem("Audio Control", nullptr, &gui_state.audio_control);
             ImGui::MenuItem("Input", nullptr, &gui_state.input);
-            ImGui::MenuItem("Matrices", nullptr, &gui_state.matrices);
             ImGui::MenuItem("Viewport", nullptr, &gui_state.viewport);
             ImGui::EndMenu();
         }
@@ -359,7 +369,10 @@ Option<Vec2> show_viewport() {
                     gfx->framebuffer.get_size().y);
         ImGui::Text("Aspect: %.3f", gfx->framebuffer.get_aspect());
         Vec2 region = ImGui::GetContentRegionAvail();
-        ImGui::Image(simgui_imtextureid(gfx->framebuffer._get_color()->_get_tex_view()), region);
+        Vec2 uv0 = sg_query_features().origin_top_left ? Vec2(0, 0) : Vec2(0, 1);
+        Vec2 uv1 = sg_query_features().origin_top_left ? Vec2(1, 1) : Vec2(1, 0);
+        ImGui::Image(simgui_imtextureid(gfx->framebuffer._get_color()->_get_tex_view()), region,
+                     uv0, uv1);
         size = region;
     }
     ImGui::End();
@@ -395,23 +408,6 @@ void show_input() {
     ImGui::End();
 }
 
-void show_matrices(const Mat4 &model, const Mat4 &view, const Mat4 &projection) {
-    if (ImGui::Begin("Matrices", &gui_state.matrices)) {
-        auto f = [](const Mat4 &mat, const char *name) {
-            ImGui::Text("Matrix %s: {", name);
-            ImGui::Text("  %.3f %.3f %.3f %.3f", mat[0][0], mat[0][1], mat[0][2], mat[0][3]);
-            ImGui::Text("  %.3f %.3f %.3f %.3f", mat[1][0], mat[1][1], mat[1][2], mat[1][3]);
-            ImGui::Text("  %.3f %.3f %.3f %.3f", mat[2][0], mat[2][1], mat[2][2], mat[2][3]);
-            ImGui::Text("  %.3f %.3f %.3f %.3f", mat[3][0], mat[3][1], mat[3][2], mat[3][3]);
-            ImGui::Text("}");
-        };
-        f(model, "Model");
-        f(view, "View");
-        f(projection, "Projection");
-    }
-    ImGui::End();
-}
-
 static void frame(void) {
     input::Keyboard::get().refresh();
     input::Gamepad::get(0).refresh();
@@ -431,21 +427,38 @@ static void frame(void) {
     input::Gamepad &gp = input::Gamepad::get(0);
     input::Keyboard &kb = input::Keyboard::get();
     Vec3 pos_input = Vec3(deadband(gp.axis(input::AxisName::LeftHorizontal), 0.1f),
-                          deadband(gp.axis(input::AxisName::RightVertical), 0.1f),
+                          deadband(-gp.axis(input::AxisName::RightVertical), 0.1f),
                           deadband(gp.axis(input::AxisName::LeftVertical), 0.1f));
     pos_input += Vec3(kb.axis(input::Key::D, input::Key::A), kb.axis(input::Key::E, input::Key::Q),
                       kb.axis(input::Key::S, input::Key::W));
-    f32 rot_input = deadband(gp.axis(input::AxisName::RightVertical), 0.1f);
-    rot_input += kb.axis(input::Key::Left, input::Key::Right);
+    Vec2 rot_input = Vec2(deadband(-gp.axis(input::AxisName::RightHorizontal), 0.1f),
+                          deadband(-gp.axis(input::AxisName::RightVertical), 0.1f));
+    rot_input += Vec2(kb.axis(input::Key::Up, input::Key::Down),
+                      kb.axis(input::Key::Left, input::Key::Right));
 
     camera_position +=
-        deltatime * Vec3((rotate(Vec3(0.f, 1.f, 0.f), camera_rotation) * Vec4(pos_input, 1.f)));
+        deltatime * Vec3((rotate(Vec3(0.f, 1.f, 0.f), camera_rotation.y) * Vec4(pos_input, 1.f)));
     camera_rotation += deltatime * rot_input;
 
     f32 aspect = gfx->framebuffer.get_aspect();
-    Mat4 model = rotate(translate(Vec3(0.f, 0.f, 3.f)), Vec3(0.f, 1.f, 0.f), game_time);
-    Mat4 view = translate(rotate(Vec3(0.f, 1.f, 0.f), -camera_rotation), -camera_position);
+    Mat4 quad_model = rotate(translate(Vec3(0.f, 0.f, 3.f)), Vec3(0.f, 1.f, 0.f), game_time);
+    Mat4 quad_normal = quad_model.inverse_transpose();
+    Mat4 floor_model = Mat4();
+    Mat4 floor_normal = floor_model.inverse_transpose();
+    Mat4 sphere_model =
+        scale(rotate(translate(Vec3(2.f, 0.f, 3.f)), Vec3(0.f, 1.f, 0.f), game_time),
+              Vec3(1.f, 1.5f, 1.f));
+    Mat4 sphere_normal = sphere_model.inverse_transpose();
+    Mat4 rect_model = translate(Vec3(-2.f, 0.f, 3.f));
+    Mat4 rect_normal = rect_model.inverse_transpose();
+    Mat4 view = translate(rotate(rotate(Vec3(1.f, 0.f, 0.f), -camera_rotation.x),
+                                 Vec3(0.f, 1.f, 0.f), -camera_rotation.y),
+                          -camera_position);
     Mat4 projection = perspective(1.047f, aspect, 0.05f, 20.f);
+
+    Vec3 sun_dir(0.8f, 1.f, 0.5f);
+    Mat4 light_view = look_at(Vec3(), -sun_dir, Vec3(0.f, 1.f, 0.f));
+    Mat4 light_projection = ortho(-10.f, 10.f, -10.f, 10.f, -10.f, 10.f);
 
     show_menu();
     if (gui_state.demo)
@@ -459,24 +472,79 @@ static void frame(void) {
             gfx->framebuffer.resize(*size);
     if (gui_state.input)
         show_input();
-    if (gui_state.matrices)
-        show_matrices(model, view, projection);
+
+    render::PassOpt dirlight_opt{.framebuffer = gfx->dirlight_framebuffer};
+    render::pass(
+        [&]() {
+            gfx->dirlight_material.set_uniform(light_view, "vs_params", "view");
+            gfx->dirlight_material.set_uniform(light_projection, "vs_params", "projection");
+
+            gfx->dirlight_material.set_uniform(quad_model, "vs_params", "model");
+            render::draw(gfx->dirlight_material, gfx->color_mesh).unwrap();
+
+            gfx->dirlight_material.set_uniform(floor_model, "vs_params", "model");
+            render::draw(gfx->dirlight_material, gfx->white_mesh).unwrap();
+
+            gfx->dirlight_material.set_uniform(sphere_model, "vs_params", "model");
+            render::draw(gfx->dirlight_material, gfx->sphere_mesh).unwrap();
+
+            gfx->dirlight_material.set_uniform(rect_model, "vs_params", "model");
+            render::draw(gfx->dirlight_material, gfx->rect_mesh).unwrap();
+        },
+        dirlight_opt)
+        .expect("[RENDER] Dirlight Pass Error");
 
     render::PassOpt frame_opt{.clear_color = Vec4(0.5f, 0.5f, 0.5f, 1.0f),
                               .framebuffer = gfx->framebuffer};
+    Array<Vec4, 2> light_poslens = {
+        Vec4(2.f * std::sin(game_time), 1.f, 2.f * std::cos(game_time), 8.f),
+        Vec4(-3.f * std::cos(game_time), 2.f, -3.f * std::sin(game_time), 10.f),
+    };
     render::pass(
         [&]() {
+            gfx->flatshaded_material.set_uniform(game_time, "fs_params", "time");
+            gfx->flatshaded_material.set_uniform(sun_dir, "fs_params", "sun_dir");
+            gfx->flatshaded_material.set_uniform(Vec4(0.5f, 0.6f, 0.7f, 1.f), "fs_params",
+                                                 "sun_color");
+            gfx->flatshaded_material.set_uniform(light_view, "fs_params", "sun_view");
+            gfx->flatshaded_material.set_uniform(light_projection, "fs_params", "sun_proj");
+            gfx->flatshaded_material.set_uniform(Vec4(0.05f, 0.1f, 0.15f, 1.f), "fs_params",
+                                                 "ambient_color");
+            gfx->flatshaded_material.set_uniform((i32)light_poslens.size(), "fs_params",
+                                                 "light_count");
+            for (usize i = 0; i < light_poslens.size(); i++) {
+                gfx->flatshaded_material.set_array_uniform(light_poslens[i], i, "fs_params",
+                                                           "light_poslen");
+                gfx->flatshaded_material.set_array_uniform(Vec4(0.8f, 0.5f, 0.2f, 1.f), i,
+                                                           "fs_params", "light_color");
+            }
+            gfx->flatshaded_material.set_uniform(sg_query_features().origin_top_left ? 0 : 1,
+                                                 "fs_params", "flip_uv");
+
             gfx->flatshaded_material.set_texture(gfx->image, "tex0");
             gfx->flatshaded_material.set_sampler(gfx->sampler, "smp0");
-            gfx->flatshaded_material.set_uniform(model, "vs_params", "model");
+            gfx->flatshaded_material.set_texture(gfx->dirlight_framebuffer._get_depth(),
+                                                 "sun_depth");
+            gfx->flatshaded_material.set_sampler(gfx->dirlight_sampler, "sun_smp");
+
             gfx->flatshaded_material.set_uniform(view, "vs_params", "view");
             gfx->flatshaded_material.set_uniform(projection, "vs_params", "projection");
 
+            gfx->flatshaded_material.set_uniform(quad_model, "vs_params", "model");
+            gfx->flatshaded_material.set_uniform(quad_normal, "vs_params", "normal_matrix");
             render::draw(gfx->flatshaded_material, gfx->color_mesh).unwrap();
 
-            gfx->flatshaded_material.set_uniform(Mat4(), "vs_params", "model");
-
+            gfx->flatshaded_material.set_uniform(floor_model, "vs_params", "model");
+            gfx->flatshaded_material.set_uniform(floor_normal, "vs_params", "normal_matrix");
             render::draw(gfx->flatshaded_material, gfx->white_mesh).unwrap();
+
+            gfx->flatshaded_material.set_uniform(sphere_model, "vs_params", "model");
+            gfx->flatshaded_material.set_uniform(sphere_normal, "vs_params", "normal_matrix");
+            render::draw(gfx->flatshaded_material, gfx->sphere_mesh).unwrap();
+
+            gfx->flatshaded_material.set_uniform(rect_model, "vs_params", "model");
+            gfx->flatshaded_material.set_uniform(rect_normal, "vs_params", "normal_matrix");
+            render::draw(gfx->flatshaded_material, gfx->rect_mesh).unwrap();
         },
         frame_opt)
         .expect("[RENDER] Pass Error");

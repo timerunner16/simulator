@@ -62,6 +62,8 @@ class Mesh {
   public:
     static Result<Mesh> create_quad(const Vec3 &p, const Vec2 &s, bool colored);
     static Result<Mesh> create_plane(const Vec3 &p, const Vec2 &s, bool colored);
+    static Result<Mesh> create_sphere(const Vec3 &p, const f32 r);
+    static Result<Mesh> create_rect_prism(const Vec3 &p, const Vec3 &s);
 
     const sg_buffer _get_vertex_buffer() const {
         return *m_vertex_buffer;

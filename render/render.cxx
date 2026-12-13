@@ -6,6 +6,8 @@
 
 #include "render/render.hxx"
 
+#include <cmath>
+#include <numbers>
 #include <sokol_gfx.h>
 #include <sokol_glue.h>
 #include <sokol_log.h>
@@ -87,8 +89,14 @@ Result<void> pass(Fn<void> cmd, PassOpt pass_opt) {
     }
     pass.action.colors[0].load_action =
         pass_opt.loadopt == LoadOpt::CLEAR ? SG_LOADACTION_CLEAR : SG_LOADACTION_LOAD;
+    pass.action.colors[0].store_action = SG_STOREACTION_STORE;
     pass.action.colors[0].clear_value = {pass_opt.clear_color.r, pass_opt.clear_color.g,
                                          pass_opt.clear_color.b, pass_opt.clear_color.a};
+
+    pass.action.depth.load_action =
+        pass_opt.loadopt == LoadOpt::CLEAR ? SG_LOADACTION_CLEAR : SG_LOADACTION_LOAD;
+    pass.action.depth.clear_value = 1.0;
+    pass.action.depth.store_action = SG_STOREACTION_STORE;
 
     _render_state.in_pass = true;
     sg_begin_pass(pass);
@@ -282,7 +290,7 @@ Result<Image> Image::create_empty_depth(const Vec2 &dims) {
     image_desc.usage.depth_stencil_attachment = true;
     image_desc.width = dims.x;
     image_desc.height = dims.y;
-    image_desc.pixel_format = SG_PIXELFORMAT_DEPTH;
+    image_desc.pixel_format = sglue_environment().defaults.depth_format;
     image_desc.sample_count = 1;
     image_desc.label = 0;
     const sg_image image = sg_make_image(image_desc);
@@ -388,6 +396,7 @@ _ProgramLayout::create(_attrSlotEnumFn attr_slot_enum_fn, _texSlotEnumFn tex_slo
             if (!val.members.contains(_key))
                 return Err(PipelineError::bad_layout_definition);
             val.members[_key].type = _val.type;
+            val.members[_key].count = _val.array_count;
         }
         if (val.members.size() == 0)
             return Err(PipelineError::bad_layout_definition);
@@ -413,8 +422,10 @@ Result<Pipeline> Pipeline::create(_attrSlotEnumFn attr_slot_enum_fn,
     pipeline_desc.colors[0] = {};
     pipeline_desc.index_type = SG_INDEXTYPE_UINT32;
     pipeline_desc.depth.write_enabled = true;
-    pipeline_desc.depth.compare = SG_COMPAREFUNC_LESS_EQUAL;
+    pipeline_desc.depth.compare = SG_COMPAREFUNC_LESS;
     pipeline_desc.depth.pixel_format = SG_PIXELFORMAT_DEPTH;
+    pipeline_desc.cull_mode = SG_CULLMODE_BACK;
+    pipeline_desc.face_winding = SG_FACEWINDING_CCW;
     Vertex::fill_layout_attrs(pipeline_desc.layout);
     const sg_pipeline pipeline = sg_make_pipeline(pipeline_desc);
     if (sg_query_pipeline_state(pipeline) != SG_RESOURCESTATE_VALID) {
@@ -462,7 +473,7 @@ Result<Mesh> Mesh::create_quad(const Vec3 &p, const Vec2 &s, bool colored) {
     };
 
     std::array<u32, 6> indices = {
-        0, 2, 1, 1, 3, 2,
+        0, 1, 2, 1, 3, 2,
     };
 
     sg_buffer_desc vertex_buffer_desc = {};
@@ -493,15 +504,15 @@ Result<Mesh> Mesh::create_quad(const Vec3 &p, const Vec2 &s, bool colored) {
 
 Result<Mesh> Mesh::create_plane(const Vec3 &p, const Vec2 &s, bool colored) {
     f32 nc = colored ? 0.0f : 1.0f;
-    std::array<Vertex, 4> vertices = {
-        Vertex(p, {0, 1, 0}, {1.f, nc, nc, 1.f}, {0.f, 0.f}),
-        Vertex(p + Vec3{0, 0, s.y}, {0, 1, 0}, {nc, 1.f, nc, 1.f}, {0.f, 1.f}),
-        Vertex(p + Vec3{s.x, 0, 0}, {0, 1, 0}, {nc, nc, 1.f, 1.f}, {1.f, 0.f}),
-        Vertex(p + Vec3{s.x, 0, s.y}, {0, 1, 0}, {1.f, 1.f, nc, 1.f}, {1.f, 1.f}),
+    Array<Vertex, 4> vertices = {
+        Vertex(p, Vec3(0, 1, 0), Vec4(1.f, nc, nc, 1.f), Vec2(0.f, 0.f)),
+        Vertex(p + Vec3(0, 0, s.y), Vec3(0, 1, 0), Vec4(nc, 1.f, nc, 1.f), Vec2(0.f, 1.f)),
+        Vertex(p + Vec3(s.x, 0, 0), Vec3(0, 1, 0), Vec4(nc, nc, 1.f, 1.f), Vec2(1.f, 0.f)),
+        Vertex(p + Vec3(s.x, 0, s.y), Vec3(0, 1, 0), Vec4(1.f, 1.f, nc, 1.f), Vec2(1.f, 1.f)),
     };
 
-    std::array<u32, 6> indices = {
-        0, 2, 1, 1, 3, 2,
+    Array<u32, 6> indices = {
+        0, 1, 2, 1, 3, 2,
     };
 
     sg_buffer_desc vertex_buffer_desc = {};
@@ -528,6 +539,163 @@ Result<Mesh> Mesh::create_plane(const Vec3 &p, const Vec2 &s, bool colored) {
 
     return Mesh(Unique<const sg_buffer>::create(vertex_buffer),
                 Unique<const sg_buffer>::create(index_buffer), indices.size());
+}
+
+Result<Mesh> Mesh::create_sphere(const Vec3 &p, const f32 r) {
+    constexpr usize n_stacks = 16;
+    constexpr usize n_slices = 16;
+
+    Vector<Vertex> vertices;
+    Vector<Tuple<u32, u32, u32>> indices;
+
+    for (usize i = 0; i < n_stacks - 1; i++) {
+        const f32 t_i = (f32)(i + 1) / (f32)n_stacks;
+        const f32 phi = std::numbers::pi_v<f32> * t_i;
+
+        for (usize j = 0; j < n_slices + 1; j++) {
+            const f32 t_j = (f32)j / (f32)n_slices;
+            const f32 theta = 2.f * std::numbers::pi_v<f32> * t_j;
+
+            const f32 x = std::sin(phi) * std::cos(theta);
+            const f32 y = std::cos(phi);
+            const f32 z = std::sin(phi) * std::sin(theta);
+            const Vec3 pos(x, y, z);
+
+            vertices.push_back(Vertex(p + pos * r, pos, Vec4(1.f), Vec2(t_j, t_i)));
+        }
+    }
+
+    for (usize i = 0; i < n_slices; i++) {
+        u32 i0 = i;
+        u32 i1 = i + 1;
+        u32 v0 = vertices.size();
+        const f32 u = (i + 0.5f) / (f32)n_slices;
+        vertices.push_back(
+            Vertex(p + Vec3(0.f, r, 0.f), Vec3(0.f, 1.f, 0.f), Vec4(1.f), Vec2(u, 0.f)));
+        indices.push_back({v0, i0, i1});
+
+        u32 base = (n_stacks - 1) * n_slices - 2;
+        u32 i2 = base + i + 1;
+        u32 i3 = base + i;
+        u32 v1 = vertices.size();
+        vertices.push_back(
+            Vertex(p + Vec3(0.f, -r, 0.f), Vec3(0.f, -1.f, 0.f), Vec4(1.f), Vec2(u, 1.f)));
+        indices.push_back({v1, i2, i3});
+    }
+
+    for (usize j = 0; j < n_stacks - 2; j++) {
+        u32 j0 = j * (n_slices + 1);
+        u32 j1 = (j + 1) * (n_slices + 1);
+        for (usize i = 0; i < n_slices; i++) {
+            u32 i0 = j0 + i;
+            u32 i1 = j0 + i + 1;
+            u32 i2 = j1 + i + 1;
+            u32 i3 = j1 + i;
+            indices.push_back({i0, i2, i1});
+            indices.push_back({i0, i3, i2});
+        }
+    }
+
+    sg_buffer_desc vertex_buffer_desc = {};
+    vertex_buffer_desc.data = sg_range(vertices.data(), sizeof(Vertex) * vertices.size());
+    vertex_buffer_desc.usage.vertex_buffer = true;
+
+    const sg_buffer vertex_buffer = sg_make_buffer(vertex_buffer_desc);
+    if (sg_query_buffer_state(vertex_buffer) != SG_RESOURCESTATE_VALID) {
+        sg_destroy_buffer(vertex_buffer);
+        return Err(MeshError::vertex_buffer_failed);
+    }
+
+    sg_buffer_desc index_buffer_desc = {};
+    index_buffer_desc.data =
+        sg_range(indices.data(), sizeof(Tuple<u32, u32, u32>) * indices.size());
+    index_buffer_desc.usage.index_buffer = true;
+
+    const sg_buffer index_buffer = sg_make_buffer(index_buffer_desc);
+    if (sg_query_buffer_state(index_buffer) != SG_RESOURCESTATE_VALID) {
+        sg_destroy_buffer(vertex_buffer);
+        sg_destroy_buffer(index_buffer);
+        return Err(MeshError::index_buffer_failed);
+    }
+
+    return Mesh(Unique<const sg_buffer>::create(vertex_buffer),
+                Unique<const sg_buffer>::create(index_buffer), 3 * indices.size());
+}
+
+Result<Mesh> Mesh::create_rect_prism(const Vec3 &p, const Vec3 &s) {
+    Vec4 c(1.f);
+    const Vec3 m = p + s;
+    Array<Vertex, 24> vertices = {
+        // north
+        Vertex(p + Vec3(p.x, p.y, m.z), Vec3(0.f, 0.f, 1.f), c, Vec2(0.f, 0.f)),
+        Vertex(p + Vec3(p.x, m.y, m.z), Vec3(0.f, 0.f, 1.f), c, Vec2(0.f, 1.f)),
+        Vertex(p + Vec3(m.x, p.y, m.z), Vec3(0.f, 0.f, 1.f), c, Vec2(1.f, 0.f)),
+        Vertex(p + Vec3(m.x, m.y, m.z), Vec3(0.f, 0.f, 1.f), c, Vec2(1.f, 1.f)),
+
+        // south
+        Vertex(p + Vec3(p.x, p.y, p.z), Vec3(0.f, 0.f, -1.f), c, Vec2(0.f, 0.f)),
+        Vertex(p + Vec3(p.x, m.y, p.z), Vec3(0.f, 0.f, -1.f), c, Vec2(0.f, 1.f)),
+        Vertex(p + Vec3(m.x, p.y, p.z), Vec3(0.f, 0.f, -1.f), c, Vec2(1.f, 0.f)),
+        Vertex(p + Vec3(m.x, m.y, p.z), Vec3(0.f, 0.f, -1.f), c, Vec2(1.f, 1.f)),
+
+        // east
+        Vertex(p + Vec3(m.x, p.y, p.z), Vec3(1.f, 0.f, 0.f), c, Vec2(0.f, 0.f)),
+        Vertex(p + Vec3(m.x, p.y, m.z), Vec3(1.f, 0.f, 0.f), c, Vec2(0.f, 1.f)),
+        Vertex(p + Vec3(m.x, m.y, p.z), Vec3(1.f, 0.f, 0.f), c, Vec2(1.f, 0.f)),
+        Vertex(p + Vec3(m.x, m.y, m.z), Vec3(1.f, 0.f, 0.f), c, Vec2(1.f, 1.f)),
+
+        // west
+        Vertex(p + Vec3(p.x, p.y, p.z), Vec3(-1.f, 0.f, 0.f), c, Vec2(0.f, 0.f)),
+        Vertex(p + Vec3(p.x, p.y, m.z), Vec3(-1.f, 0.f, 0.f), c, Vec2(0.f, 1.f)),
+        Vertex(p + Vec3(p.x, m.y, p.z), Vec3(-1.f, 0.f, 0.f), c, Vec2(1.f, 0.f)),
+        Vertex(p + Vec3(p.x, m.y, m.z), Vec3(-1.f, 0.f, 0.f), c, Vec2(1.f, 1.f)),
+
+        // up
+        Vertex(p + Vec3(p.x, m.y, p.z), Vec3(0.f, 1.f, 0.f), c, Vec2(0.f, 0.f)),
+        Vertex(p + Vec3(p.x, m.y, m.z), Vec3(0.f, 1.f, 0.f), c, Vec2(0.f, 1.f)),
+        Vertex(p + Vec3(m.x, m.y, p.z), Vec3(0.f, 1.f, 0.f), c, Vec2(1.f, 0.f)),
+        Vertex(p + Vec3(m.x, m.y, m.z), Vec3(0.f, 1.f, 0.f), c, Vec2(1.f, 1.f)),
+
+        // down
+        Vertex(p + Vec3(p.x, p.y, p.z), Vec3(0.f, -1.f, 0.f), c, Vec2(0.f, 0.f)),
+        Vertex(p + Vec3(p.x, p.y, m.z), Vec3(0.f, -1.f, 0.f), c, Vec2(0.f, 1.f)),
+        Vertex(p + Vec3(m.x, p.y, p.z), Vec3(0.f, -1.f, 0.f), c, Vec2(1.f, 0.f)),
+        Vertex(p + Vec3(m.x, p.y, m.z), Vec3(0.f, -1.f, 0.f), c, Vec2(1.f, 1.f)),
+    };
+
+    Array<u32, 36> indices = {
+        0,  2,  1,  1,  2,  3,  // north
+        4,  5,  6,  5,  7,  6,  // south
+        8,  10, 9,  9,  10, 11, // east
+        12, 13, 14, 13, 15, 14, // west
+        16, 17, 18, 17, 19, 18, // up
+        20, 22, 21, 21, 22, 23, // down
+    };
+
+    sg_buffer_desc vertex_buffer_desc = {};
+    vertex_buffer_desc.data = sg_range(vertices.data(), sizeof(Vertex) * vertices.size());
+    vertex_buffer_desc.usage.vertex_buffer = true;
+
+    const sg_buffer vertex_buffer = sg_make_buffer(vertex_buffer_desc);
+    if (sg_query_buffer_state(vertex_buffer) != SG_RESOURCESTATE_VALID) {
+        sg_destroy_buffer(vertex_buffer);
+        return Err(MeshError::vertex_buffer_failed);
+    }
+
+    sg_buffer_desc index_buffer_desc = {};
+    index_buffer_desc.data =
+        sg_range(indices.data(), sizeof(Tuple<u32, u32, u32>) * indices.size());
+    index_buffer_desc.usage.index_buffer = true;
+
+    const sg_buffer index_buffer = sg_make_buffer(index_buffer_desc);
+    if (sg_query_buffer_state(index_buffer) != SG_RESOURCESTATE_VALID) {
+        sg_destroy_buffer(vertex_buffer);
+        sg_destroy_buffer(index_buffer);
+        return Err(MeshError::index_buffer_failed);
+    }
+
+    return Mesh(Unique<const sg_buffer>::create(vertex_buffer),
+                Unique<const sg_buffer>::create(index_buffer), 3 * indices.size());
 }
 
 Result<Framebuffer> Framebuffer::create(const Vec2 &dims) {
