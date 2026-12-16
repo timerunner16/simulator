@@ -15,6 +15,9 @@
 #include <input/input.hxx>
 #include <render/render.hxx>
 
+#include "builtin/face.bmp.h"
+#include "builtin/face_normal.bmp.h"
+
 #include "shaders/dirlight.glsl.h"
 #include "shaders/flatshaded.glsl.h"
 
@@ -30,7 +33,10 @@ struct GfxState {
     render::Mesh rect_mesh;
     render::Material flatshaded_material;
     render::Material dirlight_material;
-    Shared<render::Image> image;
+    Shared<render::Image> test_diffuse;
+    Shared<render::Image> test_normal;
+    Shared<render::Image> face_diffuse;
+    Shared<render::Image> face_normal;
     Shared<render::Sampler> sampler;
     Shared<render::Sampler> dirlight_sampler;
 };
@@ -227,7 +233,13 @@ static void init(void) {
         .rect_mesh = render::Mesh::create_rect_prism(Vec3(-0.5f, -0.5f, -0.5f), Vec3(1.f)).unwrap(),
         .flatshaded_material = render::Material::create(flatshaded_pipeline).unwrap(),
         .dirlight_material = render::Material::create(dirlight_pipeline).unwrap(),
-        .image = std::make_shared<render::Image>(render::Image::create_xor().unwrap()),
+        .test_diffuse = Shared<render::Image>::create(render::Image::create_xor(5).unwrap()),
+        .test_normal = Shared<render::Image>::create(
+            render::Image::create_fill(Vec2(32, 32), 128, 128, 255, 255).unwrap()),
+        .face_diffuse = Shared<render::Image>::create(
+            render::Image::create_bmp(Span<u8>(src_builtin_face_bmp)).unwrap()),
+        .face_normal = Shared<render::Image>::create(
+            render::Image::create_bmp(Span<u8>(src_builtin_face_normal_bmp)).unwrap()),
         .sampler = std::make_shared<render::Sampler>(
             render::Sampler::create(render::Sampler::Filter::NEAREST,
                                     render::Sampler::Border::BLACK, render::Sampler::Wrap::REPEAT)
@@ -445,9 +457,7 @@ static void frame(void) {
     Mat4 quad_normal = quad_model.inverse_transpose();
     Mat4 floor_model = Mat4();
     Mat4 floor_normal = floor_model.inverse_transpose();
-    Mat4 sphere_model =
-        scale(rotate(translate(Vec3(2.f, 0.f, 3.f)), Vec3(0.f, 1.f, 0.f), game_time),
-              Vec3(1.f, 1.5f, 1.f));
+    Mat4 sphere_model = rotate(translate(Vec3(2.f, 0.f, 3.f)), Vec3(0.f, 1.f, 0.f), game_time);
     Mat4 sphere_normal = sphere_model.inverse_transpose();
     Mat4 rect_model = translate(Vec3(-2.f, 0.f, 3.f));
     Mat4 rect_normal = rect_model.inverse_transpose();
@@ -456,7 +466,7 @@ static void frame(void) {
                           -camera_position);
     Mat4 projection = perspective(1.047f, aspect, 0.05f, 20.f);
 
-    Vec3 sun_dir(0.8f, 1.f, 0.5f);
+    Vec3 sun_dir(std::cos(game_time), 1.f, std::sin(game_time));
     Mat4 light_view = look_at(Vec3(), -sun_dir, Vec3(0.f, 1.f, 0.f));
     Mat4 light_projection = ortho(-10.f, 10.f, -10.f, 10.f, -10.f, 10.f);
 
@@ -504,7 +514,7 @@ static void frame(void) {
         [&]() {
             gfx->flatshaded_material.set_uniform(game_time, "fs_params", "time");
             gfx->flatshaded_material.set_uniform(sun_dir, "fs_params", "sun_dir");
-            gfx->flatshaded_material.set_uniform(Vec4(0.5f, 0.6f, 0.7f, 1.f), "fs_params",
+            gfx->flatshaded_material.set_uniform(Vec4(0.5f, 0.6f, 0.7f, 0.7f), "fs_params",
                                                  "sun_color");
             gfx->flatshaded_material.set_uniform(light_view, "fs_params", "sun_view");
             gfx->flatshaded_material.set_uniform(light_projection, "fs_params", "sun_proj");
@@ -521,8 +531,9 @@ static void frame(void) {
             gfx->flatshaded_material.set_uniform(sg_query_features().origin_top_left ? 0 : 1,
                                                  "fs_params", "flip_uv");
 
-            gfx->flatshaded_material.set_texture(gfx->image, "tex0");
-            gfx->flatshaded_material.set_sampler(gfx->sampler, "smp0");
+            gfx->flatshaded_material.set_texture(gfx->test_diffuse, "tex_diffuse");
+            gfx->flatshaded_material.set_texture(gfx->test_normal, "tex_normal");
+            gfx->flatshaded_material.set_sampler(gfx->sampler, "smp");
             gfx->flatshaded_material.set_texture(gfx->dirlight_framebuffer._get_depth(),
                                                  "sun_depth");
             gfx->flatshaded_material.set_sampler(gfx->dirlight_sampler, "sun_smp");
@@ -537,6 +548,9 @@ static void frame(void) {
             gfx->flatshaded_material.set_uniform(floor_model, "vs_params", "model");
             gfx->flatshaded_material.set_uniform(floor_normal, "vs_params", "normal_matrix");
             render::draw(gfx->flatshaded_material, gfx->white_mesh).unwrap();
+
+            gfx->flatshaded_material.set_texture(gfx->face_diffuse, "tex_diffuse");
+            gfx->flatshaded_material.set_texture(gfx->face_normal, "tex_normal");
 
             gfx->flatshaded_material.set_uniform(sphere_model, "vs_params", "model");
             gfx->flatshaded_material.set_uniform(sphere_normal, "vs_params", "normal_matrix");

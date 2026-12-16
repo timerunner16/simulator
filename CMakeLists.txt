@@ -125,6 +125,7 @@ target_include_directories(resources INTERFACE resources)
 # GAME
 add_executable(simulator
 	src/main.cxx)
+target_include_directories(simulator PRIVATE src)
 
 target_link_libraries(simulator PRIVATE
 	sokol

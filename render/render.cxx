@@ -202,12 +202,13 @@ Result<Image> Image::create_fill(const Vec2 &dims, u8 r, u8 g, u8 b, u8 a) {
                  Unique<const sg_view>::create(tex_view), dims);
 }
 
-Result<Image> Image::create_xor() {
-    std::vector<u8> data(4 * 256 * 256);
-    for (i32 y = 0; y < 256; y++) {
-        for (i32 x = 0; x < 256; x++) {
-            usize id = (y * 256 + x) * 4;
-            u8 c = x ^ y;
+Result<Image> Image::create_xor(const usize power) {
+    const usize w = pow(2, power);
+    std::vector<u8> data(4 * w * w);
+    for (i32 y = 0; y < w; y++) {
+        for (i32 x = 0; x < w; x++) {
+            usize id = (y * w + x) * 4;
+            u8 c = (x ^ y) * (256 / w);
 
             data[id] = c;
             data[id + 1] = c;
@@ -217,8 +218,8 @@ Result<Image> Image::create_xor() {
     }
 
     sg_image_desc image_desc = {};
-    image_desc.width = 256;
-    image_desc.height = 256;
+    image_desc.width = w;
+    image_desc.height = w;
     image_desc.pixel_format = SG_PIXELFORMAT_RGBA8;
     image_desc.data = {
         sg_range{.ptr = data.data(), .size = data.size()}
@@ -239,7 +240,81 @@ Result<Image> Image::create_xor() {
     }
 
     return Image(Unique<const sg_image>::create(image), nullptr,
-                 Unique<const sg_view>::create(tex_view), Vec2(256, 256));
+                 Unique<const sg_view>::create(tex_view), Vec2(w, w));
+}
+
+#define bu16(arr, ptr, off) (arr[(ptr) + (off) + 1] << 8 | arr[(ptr) + (off)])
+
+#define bu32(arr, ptr, off)                                                                        \
+    (arr[(ptr) + (off) + 3] << 24 | arr[(ptr) + (off) + 2] << 16 | arr[(ptr) + (off) + 1] << 8 |   \
+     arr[(ptr) + (off)])
+
+Result<Image> Image::create_bmp(const Span<u8> bmp) {
+    usize hptr = 0;
+    u16 type = bu16(bmp, hptr, 0);
+    if (type != 0x4D42)
+        return Err(ImageError::image_failed);
+    u16 size = bu16(bmp, hptr, 2);
+    u32 offset = bu32(bmp, hptr, 10);
+
+    usize iptr = 14;
+    u32 isize = bu32(bmp, iptr, 0);
+    if (isize != 40)
+        return Err(ImageError::image_failed);
+    u32 width = bu32(bmp, iptr, 4);
+    u32 height = bu32(bmp, iptr, 8);
+    u16 bpp = bu16(bmp, iptr, 14);
+    u32 cmp = bu32(bmp, iptr, 16);
+    u32 imgsize = bu32(bmp, iptr, 20);
+    if (cmp != 0)
+        return Err(ImageError::image_failed);
+    if (bpp != 24)
+        return Err(ImageError::image_failed);
+
+    if (height <= 0)
+        return Err(ImageError::image_failed);
+
+    u32 row_size = 4 * ((bpp * width + 31) / 32);
+
+    Vector<u8> data(4 * width * height);
+    for (usize y = 0; y < height; y++) {
+        for (usize x = 0; x < width; x++) {
+            usize cptr = offset + y * row_size + x * 3;
+            usize dptr = 4 * (y * width + x);
+            u8 r = bmp[cptr];
+            u8 g = bmp[cptr + 1];
+            u8 b = bmp[cptr + 2];
+            data[dptr] = b;
+            data[dptr + 1] = g;
+            data[dptr + 2] = r;
+            data[dptr + 3] = 255;
+        }
+    }
+
+    sg_image_desc image_desc = {};
+    image_desc.width = width;
+    image_desc.height = height;
+    image_desc.pixel_format = SG_PIXELFORMAT_RGBA8;
+    image_desc.data = {
+        sg_range{.ptr = data.data(), .size = data.size()}
+    };
+    const sg_image image = sg_make_image(image_desc);
+    if (sg_query_image_state(image) != SG_RESOURCESTATE_VALID) {
+        sg_destroy_image(image);
+        return Err(ImageError::image_failed);
+    }
+
+    sg_view_desc tex_view_desc = {};
+    tex_view_desc.texture.image = image;
+    const sg_view tex_view = sg_make_view(tex_view_desc);
+    if (sg_query_view_state(tex_view) != SG_RESOURCESTATE_VALID) {
+        sg_destroy_view(tex_view);
+        sg_destroy_image(image);
+        return Err(ImageError::view_failed);
+    }
+
+    return Image(Unique<const sg_image>::create(image), nullptr,
+                 Unique<const sg_view>::create(tex_view), Vec2(width, height));
 }
 
 Result<Image> Image::create_empty_color(const Vec2 &dims) {
@@ -463,22 +538,91 @@ Result<Sampler> Sampler::create(Filter filter, Border border, Wrap wrap) {
     return Sampler(Unique<const sg_sampler>::create(sampler));
 }
 
+static Vec3 calculate_tangent(const Vec3 &a_pos, const Vec3 &b_pos, const Vec3 &c_pos,
+                              const Vec2 &a_uv, const Vec2 &b_uv, const Vec2 &c_uv) {
+    Vec3 e0 = b_pos - a_pos;
+    Vec3 e1 = c_pos - a_pos;
+    Vec2 u0 = b_uv - a_uv;
+    Vec2 u1 = c_uv - a_uv;
+    float f = 1.0f / (u0.x * u1.y - u1.x * u0.y);
+    Vec3 tangent;
+    tangent.x = f * (u1.y * e0.x - u0.y * e1.x);
+    tangent.y = f * (u1.y * e0.y - u0.y * e1.y);
+    tangent.z = f * (u1.y * e0.z - u0.y * e1.z);
+    return tangent.normalize();
+}
+
+static Vec3 calculate_bitangent(const Vec3 &a_pos, const Vec3 &b_pos, const Vec3 &c_pos,
+                                const Vec2 &a_uv, const Vec2 &b_uv, const Vec2 &c_uv) {
+    Vec3 e0 = b_pos - a_pos;
+    Vec3 e1 = c_pos - a_pos;
+    Vec2 u0 = b_uv - a_uv;
+    Vec2 u1 = c_uv - a_uv;
+    float f = 1.0f / (u0.x * u1.y - u1.x * u0.y);
+    Vec3 bitangent;
+    bitangent.x = f * (-u1.x * e0.x + u0.x * e1.x);
+    bitangent.y = f * (-u1.x * e0.y + u0.x * e1.y);
+    bitangent.z = f * (-u1.x * e0.z + u0.x * e1.z);
+    return bitangent.normalize();
+}
+
+struct _Face {
+    u32 i0;
+    u32 i1;
+    u32 i2;
+};
+
+static void fill_tangents(Span<Vertex> vertices, const Span<_Face> indices) {
+    Vector<Vector<Vec3>> tangents(vertices.size());
+    Vector<Vector<Vec3>> bitangents(vertices.size());
+    for (auto &face : indices) {
+        Vertex &v0 = vertices[face.i0];
+        Vertex &v1 = vertices[face.i1];
+        Vertex &v2 = vertices[face.i2];
+        Vec3 tangent =
+            calculate_tangent(v0.position, v1.position, v2.position, v0.uv, v1.uv, v2.uv);
+        Vec3 bitangent =
+            calculate_bitangent(v0.position, v1.position, v2.position, v0.uv, v1.uv, v2.uv);
+        tangents[face.i0].push_back(tangent);
+        tangents[face.i1].push_back(tangent);
+        tangents[face.i2].push_back(tangent);
+        bitangents[face.i0].push_back(bitangent);
+        bitangents[face.i1].push_back(bitangent);
+        bitangents[face.i2].push_back(bitangent);
+    }
+    for (usize vi = 0; vi < tangents.size(); vi++) {
+        Vec3 vertex_tangent;
+        Vec3 vertex_bitangent;
+        for (const auto &tangent : tangents[vi])
+            vertex_tangent += tangent;
+        for (const auto &bitangent : bitangents[vi])
+            vertex_bitangent += bitangent;
+        vertex_tangent /= tangents[vi].size();
+        Vertex &vertex = vertices[vi];
+        vertex.tangent = vertex_tangent;
+        vertex.bitangent = vertex_bitangent;
+    }
+}
+
 Result<Mesh> Mesh::create_quad(const Vec3 &p, const Vec2 &s, bool colored) {
     f32 nc = colored ? 0.0f : 1.0f;
-    std::array<Vertex, 4> vertices = {
-        Vertex{                    p, {0, 0, -1},  {1.f, nc, nc, 1.f}, {0.f, 0.f}},
-        Vertex{  p + Vec3{0, s.y, 0}, {0, 0, -1},  {nc, 1.f, nc, 1.f}, {0.f, 1.f}},
-        Vertex{  p + Vec3{s.x, 0, 0}, {0, 0, -1},  {nc, nc, 1.f, 1.f}, {1.f, 0.f}},
-        Vertex{p + Vec3{s.x, s.y, 0}, {0, 0, -1}, {1.f, 1.f, nc, 1.f}, {1.f, 1.f}},
+    Vec3 n = {0, 0, -1};
+    Array<Vertex, 4> vertices = {
+        Vertex(p, n, Vec3(), Vec3(), {1.f, nc, nc, 1.f}, {0.f, 0.f}),
+        Vertex(p + Vec3{0, s.y, 0}, n, Vec3(), Vec3(), {nc, 1.f, nc, 1.f}, {0.f, 1.f}),
+        Vertex(p + Vec3{s.x, 0, 0}, n, Vec3(), Vec3(), {nc, nc, 1.f, 1.f}, {1.f, 0.f}),
+        Vertex(p + Vec3{s.x, s.y, 0}, n, Vec3(), Vec3(), {1.f, 1.f, nc, 1.f}, {1.f, 1.f}),
     };
 
-    std::array<u32, 6> indices = {
-        0, 1, 2, 1, 3, 2,
-    };
+    std::array<_Face, 2> indices({
+        {0, 1, 2},
+        {1, 3, 2},
+    });
+
+    fill_tangents(vertices, indices);
 
     sg_buffer_desc vertex_buffer_desc = {};
-    vertex_buffer_desc.data =
-        sg_range{.ptr = vertices.data(), .size = sizeof(Vertex) * vertices.size()};
+    vertex_buffer_desc.data = sg_range{vertices.data(), sizeof(Vertex) * vertices.size()};
     vertex_buffer_desc.usage.vertex_buffer = true;
 
     const sg_buffer vertex_buffer = sg_make_buffer(vertex_buffer_desc);
@@ -488,7 +632,7 @@ Result<Mesh> Mesh::create_quad(const Vec3 &p, const Vec2 &s, bool colored) {
     }
 
     sg_buffer_desc index_buffer_desc = {};
-    index_buffer_desc.data = sg_range{.ptr = indices.data(), .size = 4 * indices.size()};
+    index_buffer_desc.data = sg_range{indices.data(), sizeof(_Face) * indices.size()};
     index_buffer_desc.usage.index_buffer = true;
 
     const sg_buffer index_buffer = sg_make_buffer(index_buffer_desc);
@@ -499,25 +643,30 @@ Result<Mesh> Mesh::create_quad(const Vec3 &p, const Vec2 &s, bool colored) {
     }
 
     return Mesh(Unique<const sg_buffer>::create(vertex_buffer),
-                Unique<const sg_buffer>::create(index_buffer), indices.size());
+                Unique<const sg_buffer>::create(index_buffer), 3 * indices.size());
 }
 
 Result<Mesh> Mesh::create_plane(const Vec3 &p, const Vec2 &s, bool colored) {
     f32 nc = colored ? 0.0f : 1.0f;
+    Vec3 n = {0, 1, 0};
     Array<Vertex, 4> vertices = {
-        Vertex(p, Vec3(0, 1, 0), Vec4(1.f, nc, nc, 1.f), Vec2(0.f, 0.f)),
-        Vertex(p + Vec3(0, 0, s.y), Vec3(0, 1, 0), Vec4(nc, 1.f, nc, 1.f), Vec2(0.f, 1.f)),
-        Vertex(p + Vec3(s.x, 0, 0), Vec3(0, 1, 0), Vec4(nc, nc, 1.f, 1.f), Vec2(1.f, 0.f)),
-        Vertex(p + Vec3(s.x, 0, s.y), Vec3(0, 1, 0), Vec4(1.f, 1.f, nc, 1.f), Vec2(1.f, 1.f)),
+        Vertex(p, n, Vec3(), Vec3(), Vec4(1.f, nc, nc, 1.f), Vec2(p.x + s.x, p.z)),
+        Vertex(p + Vec3(0, 0, s.y), n, Vec3(), Vec3(), Vec4(nc, 1.f, nc, 1.f),
+               Vec2(p.x + s.x, p.z + s.y)),
+        Vertex(p + Vec3(s.x, 0, 0), n, Vec3(), Vec3(), Vec4(nc, nc, 1.f, 1.f), Vec2(p.x, p.z)),
+        Vertex(p + Vec3(s.x, 0, s.y), n, Vec3(), Vec3(), Vec4(1.f, 1.f, nc, 1.f),
+               Vec2(p.x, p.z + s.y)),
     };
 
-    Array<u32, 6> indices = {
-        0, 1, 2, 1, 3, 2,
-    };
+    Array<_Face, 2> indices({
+        {0, 1, 2},
+        {1, 3, 2},
+    });
+
+    fill_tangents(vertices, indices);
 
     sg_buffer_desc vertex_buffer_desc = {};
-    vertex_buffer_desc.data =
-        sg_range{.ptr = vertices.data(), .size = sizeof(Vertex) * vertices.size()};
+    vertex_buffer_desc.data = sg_range{vertices.data(), sizeof(Vertex) * vertices.size()};
     vertex_buffer_desc.usage.vertex_buffer = true;
 
     const sg_buffer vertex_buffer = sg_make_buffer(vertex_buffer_desc);
@@ -527,7 +676,7 @@ Result<Mesh> Mesh::create_plane(const Vec3 &p, const Vec2 &s, bool colored) {
     }
 
     sg_buffer_desc index_buffer_desc = {};
-    index_buffer_desc.data = sg_range{.ptr = indices.data(), .size = 4 * indices.size()};
+    index_buffer_desc.data = sg_range{indices.data(), sizeof(_Face) * indices.size()};
     index_buffer_desc.usage.index_buffer = true;
 
     const sg_buffer index_buffer = sg_make_buffer(index_buffer_desc);
@@ -538,49 +687,61 @@ Result<Mesh> Mesh::create_plane(const Vec3 &p, const Vec2 &s, bool colored) {
     }
 
     return Mesh(Unique<const sg_buffer>::create(vertex_buffer),
-                Unique<const sg_buffer>::create(index_buffer), indices.size());
+                Unique<const sg_buffer>::create(index_buffer), 3 * indices.size());
 }
 
 Result<Mesh> Mesh::create_sphere(const Vec3 &p, const f32 r) {
     constexpr usize n_stacks = 16;
     constexpr usize n_slices = 16;
 
+    Array<f32, n_stacks> sines;
+    Array<f32, n_stacks> cosines;
+    for (usize i = 0; i < n_stacks; i++) {
+        const f32 t = 2.f * std::numbers::pi_v<f32> * ((f32)(i + 1) / (f32)n_slices);
+        sines[i] = std::sin(t);
+        cosines[i] = std::cos(t);
+    }
     Vector<Vertex> vertices;
-    Vector<Tuple<u32, u32, u32>> indices;
+    Vector<_Face> indices;
 
     for (usize i = 0; i < n_stacks - 1; i++) {
         const f32 t_i = (f32)(i + 1) / (f32)n_stacks;
         const f32 phi = std::numbers::pi_v<f32> * t_i;
+        const f32 v = 1.f - t_i;
+        const f32 sp = std::sin(phi);
+        const f32 cp = std::cos(phi);
 
         for (usize j = 0; j < n_slices + 1; j++) {
-            const f32 t_j = (f32)j / (f32)n_slices;
-            const f32 theta = 2.f * std::numbers::pi_v<f32> * t_j;
+            const f32 u = 1.f - (f32)j / (f32)n_slices;
 
-            const f32 x = std::sin(phi) * std::cos(theta);
-            const f32 y = std::cos(phi);
-            const f32 z = std::sin(phi) * std::sin(theta);
+            const f32 x = sp * cosines[j % n_slices];
+            const f32 y = cp;
+            const f32 z = sp * sines[j % n_slices];
             const Vec3 pos(x, y, z);
 
-            vertices.push_back(Vertex(p + pos * r, pos, Vec4(1.f), Vec2(t_j, t_i)));
+            vertices.push_back(Vertex(p + pos * r, pos, Vec3(), Vec3(), Vec4(1.f), Vec2(u, v)));
         }
     }
 
     for (usize i = 0; i < n_slices; i++) {
+        const f32 u = 1.f - (f32)i / (f32)n_slices;
+
         u32 i0 = i;
         u32 i1 = i + 1;
-        u32 v0 = vertices.size();
-        const f32 u = (i + 0.5f) / (f32)n_slices;
-        vertices.push_back(
-            Vertex(p + Vec3(0.f, r, 0.f), Vec3(0.f, 1.f, 0.f), Vec4(1.f), Vec2(u, 0.f)));
-        indices.push_back({v0, i0, i1});
+        Vec3 v0_pos = p + Vec3(0, r, 0);
+        Vec2 v0_uv = Vec2(u, 1.f);
+        u32 i2 = vertices.size();
+        vertices.push_back(Vertex(v0_pos, Vec3(0, 1, 0), Vec3(), Vec3(), Vec4(1.f), v0_uv));
+        indices.push_back({i2, i1, i0});
 
         u32 base = (n_stacks - 1) * n_slices - 2;
-        u32 i2 = base + i + 1;
-        u32 i3 = base + i;
-        u32 v1 = vertices.size();
-        vertices.push_back(
-            Vertex(p + Vec3(0.f, -r, 0.f), Vec3(0.f, -1.f, 0.f), Vec4(1.f), Vec2(u, 1.f)));
-        indices.push_back({v1, i2, i3});
+        u32 i3 = base + i + 1;
+        u32 i4 = base + i;
+        Vec3 v1_pos = p + Vec3(0, -r, 0);
+        Vec2 v1_uv = Vec2(u, 0.f);
+        u32 i5 = vertices.size();
+        vertices.push_back(Vertex(v1_pos, Vec3(0, -1, 0), Vec3(), Vec3(), Vec4(1.f), v1_uv));
+        indices.push_back({i5, i4, i3});
     }
 
     for (usize j = 0; j < n_stacks - 2; j++) {
@@ -591,10 +752,12 @@ Result<Mesh> Mesh::create_sphere(const Vec3 &p, const f32 r) {
             u32 i1 = j0 + i + 1;
             u32 i2 = j1 + i + 1;
             u32 i3 = j1 + i;
-            indices.push_back({i0, i2, i1});
-            indices.push_back({i0, i3, i2});
+            indices.push_back({i0, i1, i2});
+            indices.push_back({i0, i2, i3});
         }
     }
+
+    fill_tangents(vertices, indices);
 
     sg_buffer_desc vertex_buffer_desc = {};
     vertex_buffer_desc.data = sg_range(vertices.data(), sizeof(Vertex) * vertices.size());
@@ -607,8 +770,7 @@ Result<Mesh> Mesh::create_sphere(const Vec3 &p, const f32 r) {
     }
 
     sg_buffer_desc index_buffer_desc = {};
-    index_buffer_desc.data =
-        sg_range(indices.data(), sizeof(Tuple<u32, u32, u32>) * indices.size());
+    index_buffer_desc.data = sg_range(indices.data(), sizeof(_Face) * indices.size());
     index_buffer_desc.usage.index_buffer = true;
 
     const sg_buffer index_buffer = sg_make_buffer(index_buffer_desc);
@@ -625,52 +787,69 @@ Result<Mesh> Mesh::create_sphere(const Vec3 &p, const f32 r) {
 Result<Mesh> Mesh::create_rect_prism(const Vec3 &p, const Vec3 &s) {
     Vec4 c(1.f);
     const Vec3 m = p + s;
+    Vec3 n0 = Vec3(0.f, 0.f, 1.f);
+    Vec3 n1 = Vec3(0.f, 0.f, -1.f);
+    Vec3 n2 = Vec3(1.f, 0.f, 0.f);
+    Vec3 n3 = Vec3(-1.f, 0.f, 0.f);
+    Vec3 n4 = Vec3(0.f, 1.f, 0.f);
+    Vec3 n5 = Vec3(0.f, -1.f, 0.f);
+
+    Vec3 z = Vec3();
+
     Array<Vertex, 24> vertices = {
         // north
-        Vertex(p + Vec3(p.x, p.y, m.z), Vec3(0.f, 0.f, 1.f), c, Vec2(0.f, 0.f)),
-        Vertex(p + Vec3(p.x, m.y, m.z), Vec3(0.f, 0.f, 1.f), c, Vec2(0.f, 1.f)),
-        Vertex(p + Vec3(m.x, p.y, m.z), Vec3(0.f, 0.f, 1.f), c, Vec2(1.f, 0.f)),
-        Vertex(p + Vec3(m.x, m.y, m.z), Vec3(0.f, 0.f, 1.f), c, Vec2(1.f, 1.f)),
+        Vertex(p + Vec3(p.x, p.y, m.z), n0, z, z, c, Vec2(0.f, 0.f)),
+        Vertex(p + Vec3(p.x, m.y, m.z), n0, z, z, c, Vec2(0.f, 1.f)),
+        Vertex(p + Vec3(m.x, p.y, m.z), n0, z, z, c, Vec2(1.f, 0.f)),
+        Vertex(p + Vec3(m.x, m.y, m.z), n0, z, z, c, Vec2(1.f, 1.f)),
 
         // south
-        Vertex(p + Vec3(p.x, p.y, p.z), Vec3(0.f, 0.f, -1.f), c, Vec2(0.f, 0.f)),
-        Vertex(p + Vec3(p.x, m.y, p.z), Vec3(0.f, 0.f, -1.f), c, Vec2(0.f, 1.f)),
-        Vertex(p + Vec3(m.x, p.y, p.z), Vec3(0.f, 0.f, -1.f), c, Vec2(1.f, 0.f)),
-        Vertex(p + Vec3(m.x, m.y, p.z), Vec3(0.f, 0.f, -1.f), c, Vec2(1.f, 1.f)),
+        Vertex(p + Vec3(p.x, p.y, p.z), n1, z, z, c, Vec2(1.f, 0.f)),
+        Vertex(p + Vec3(p.x, m.y, p.z), n1, z, z, c, Vec2(1.f, 1.f)),
+        Vertex(p + Vec3(m.x, p.y, p.z), n1, z, z, c, Vec2(0.f, 0.f)),
+        Vertex(p + Vec3(m.x, m.y, p.z), n1, z, z, c, Vec2(0.f, 1.f)),
 
         // east
-        Vertex(p + Vec3(m.x, p.y, p.z), Vec3(1.f, 0.f, 0.f), c, Vec2(0.f, 0.f)),
-        Vertex(p + Vec3(m.x, p.y, m.z), Vec3(1.f, 0.f, 0.f), c, Vec2(0.f, 1.f)),
-        Vertex(p + Vec3(m.x, m.y, p.z), Vec3(1.f, 0.f, 0.f), c, Vec2(1.f, 0.f)),
-        Vertex(p + Vec3(m.x, m.y, m.z), Vec3(1.f, 0.f, 0.f), c, Vec2(1.f, 1.f)),
+        Vertex(p + Vec3(m.x, p.y, p.z), n2, z, z, c, Vec2(1.f, 0.f)),
+        Vertex(p + Vec3(m.x, p.y, m.z), n2, z, z, c, Vec2(0.f, 0.f)),
+        Vertex(p + Vec3(m.x, m.y, p.z), n2, z, z, c, Vec2(1.f, 1.f)),
+        Vertex(p + Vec3(m.x, m.y, m.z), n2, z, z, c, Vec2(0.f, 1.f)),
 
         // west
-        Vertex(p + Vec3(p.x, p.y, p.z), Vec3(-1.f, 0.f, 0.f), c, Vec2(0.f, 0.f)),
-        Vertex(p + Vec3(p.x, p.y, m.z), Vec3(-1.f, 0.f, 0.f), c, Vec2(0.f, 1.f)),
-        Vertex(p + Vec3(p.x, m.y, p.z), Vec3(-1.f, 0.f, 0.f), c, Vec2(1.f, 0.f)),
-        Vertex(p + Vec3(p.x, m.y, m.z), Vec3(-1.f, 0.f, 0.f), c, Vec2(1.f, 1.f)),
+        Vertex(p + Vec3(p.x, p.y, p.z), n3, z, z, c, Vec2(0.f, 0.f)),
+        Vertex(p + Vec3(p.x, p.y, m.z), n3, z, z, c, Vec2(1.f, 0.f)),
+        Vertex(p + Vec3(p.x, m.y, p.z), n3, z, z, c, Vec2(0.f, 1.f)),
+        Vertex(p + Vec3(p.x, m.y, m.z), n3, z, z, c, Vec2(1.f, 1.f)),
 
         // up
-        Vertex(p + Vec3(p.x, m.y, p.z), Vec3(0.f, 1.f, 0.f), c, Vec2(0.f, 0.f)),
-        Vertex(p + Vec3(p.x, m.y, m.z), Vec3(0.f, 1.f, 0.f), c, Vec2(0.f, 1.f)),
-        Vertex(p + Vec3(m.x, m.y, p.z), Vec3(0.f, 1.f, 0.f), c, Vec2(1.f, 0.f)),
-        Vertex(p + Vec3(m.x, m.y, m.z), Vec3(0.f, 1.f, 0.f), c, Vec2(1.f, 1.f)),
+        Vertex(p + Vec3(p.x, m.y, p.z), n4, z, z, c, Vec2(1.f, 0.f)),
+        Vertex(p + Vec3(p.x, m.y, m.z), n4, z, z, c, Vec2(1.f, 1.f)),
+        Vertex(p + Vec3(m.x, m.y, p.z), n4, z, z, c, Vec2(0.f, 0.f)),
+        Vertex(p + Vec3(m.x, m.y, m.z), n4, z, z, c, Vec2(0.f, 1.f)),
 
         // down
-        Vertex(p + Vec3(p.x, p.y, p.z), Vec3(0.f, -1.f, 0.f), c, Vec2(0.f, 0.f)),
-        Vertex(p + Vec3(p.x, p.y, m.z), Vec3(0.f, -1.f, 0.f), c, Vec2(0.f, 1.f)),
-        Vertex(p + Vec3(m.x, p.y, p.z), Vec3(0.f, -1.f, 0.f), c, Vec2(1.f, 0.f)),
-        Vertex(p + Vec3(m.x, p.y, m.z), Vec3(0.f, -1.f, 0.f), c, Vec2(1.f, 1.f)),
+        Vertex(p + Vec3(p.x, p.y, p.z), n5, z, z, c, Vec2(0.f, 0.f)),
+        Vertex(p + Vec3(p.x, p.y, m.z), n5, z, z, c, Vec2(0.f, 1.f)),
+        Vertex(p + Vec3(m.x, p.y, p.z), n5, z, z, c, Vec2(1.f, 0.f)),
+        Vertex(p + Vec3(m.x, p.y, m.z), n5, z, z, c, Vec2(1.f, 1.f)),
     };
 
-    Array<u32, 36> indices = {
-        0,  2,  1,  1,  2,  3,  // north
-        4,  5,  6,  5,  7,  6,  // south
-        8,  10, 9,  9,  10, 11, // east
-        12, 13, 14, 13, 15, 14, // west
-        16, 17, 18, 17, 19, 18, // up
-        20, 22, 21, 21, 22, 23, // down
-    };
+    Array<_Face, 12> indices({
+        { 0,  2,  1}, // north
+        { 1,  2,  3},
+        { 4,  5,  6}, // south
+        { 5,  7,  6},
+        { 8, 10,  9}, // east
+        { 9, 10, 11},
+        {12, 13, 14}, // west
+        {13, 15, 14},
+        {16, 17, 18}, // up
+        {17, 19, 18},
+        {20, 22, 21}, // down
+        {21, 22, 23},
+    });
+
+    fill_tangents(vertices, indices);
 
     sg_buffer_desc vertex_buffer_desc = {};
     vertex_buffer_desc.data = sg_range(vertices.data(), sizeof(Vertex) * vertices.size());
@@ -683,8 +862,7 @@ Result<Mesh> Mesh::create_rect_prism(const Vec3 &p, const Vec3 &s) {
     }
 
     sg_buffer_desc index_buffer_desc = {};
-    index_buffer_desc.data =
-        sg_range(indices.data(), sizeof(Tuple<u32, u32, u32>) * indices.size());
+    index_buffer_desc.data = sg_range(indices.data(), sizeof(_Face) * indices.size());
     index_buffer_desc.usage.index_buffer = true;
 
     const sg_buffer index_buffer = sg_make_buffer(index_buffer_desc);

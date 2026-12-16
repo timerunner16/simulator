@@ -34,6 +34,8 @@ DEFINE_ERRCODE(MeshError, MESH_ERROR, 1, render)
 struct Vertex {
     Vec3 position = {0, 0, 0};
     Vec3 normal = {0, 1, 0};
+    Vec3 tangent = {1, 0, 0};
+    Vec3 bitangent = {0, 0, 1};
     Vec4 color = {1, 1, 1, 1};
     Vec2 uv = {0, 0};
 
@@ -42,8 +44,10 @@ struct Vertex {
             .stride = sizeof(Vertex), .step_func = SG_VERTEXSTEP_PER_VERTEX, .step_rate = 1};
         layout.attrs[0] = {.buffer_index = 0, .offset = 0, .format = SG_VERTEXFORMAT_FLOAT3};
         layout.attrs[1] = {.buffer_index = 0, .offset = 12, .format = SG_VERTEXFORMAT_FLOAT3};
-        layout.attrs[2] = {.buffer_index = 0, .offset = 24, .format = SG_VERTEXFORMAT_FLOAT4};
-        layout.attrs[3] = {.buffer_index = 0, .offset = 40, .format = SG_VERTEXFORMAT_FLOAT2};
+        layout.attrs[2] = {.buffer_index = 0, .offset = 24, .format = SG_VERTEXFORMAT_FLOAT3};
+        layout.attrs[3] = {.buffer_index = 0, .offset = 36, .format = SG_VERTEXFORMAT_FLOAT3};
+        layout.attrs[4] = {.buffer_index = 0, .offset = 48, .format = SG_VERTEXFORMAT_FLOAT4};
+        layout.attrs[5] = {.buffer_index = 0, .offset = 64, .format = SG_VERTEXFORMAT_FLOAT2};
     }
 };
 
