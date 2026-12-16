@@ -68,7 +68,9 @@ class Image {
 
     static Result<Image> create_fill(const Vec2 &dims, u8 r, u8 g, u8 b, u8 a);
 
-    static Result<Image> create_xor();
+    static Result<Image> create_xor(const usize w);
+
+    static Result<Image> create_bmp(const Span<u8> bmp);
 
     static Result<Image> create_empty_color(const Vec2 &dims);
     static Result<Image> create_empty_depth(const Vec2 &dims);

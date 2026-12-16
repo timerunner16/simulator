@@ -340,6 +340,8 @@ struct Mat4 {
     const Vec4 &operator[](const usize i) const {
         return cols[i];
     }
+
+    Mat4 inverse_transpose() const;
 };
 
 Mat4 translate(const Mat4 &m, const Vec3 &v);
@@ -349,7 +351,11 @@ Mat4 rotate(const Vec3 &a, const f32 t);
 Mat4 scale(const Mat4 &m, const Vec3 &v);
 Mat4 scale(const Vec3 &v);
 
+Mat4 look_at(const Vec3 &from, const Vec3 &to, const Vec3 &up);
+
 Mat4 perspective(const f32 fovy, const f32 aspect_ratio, const f32 near, const f32 far);
+Mat4 ortho(const f32 left, const f32 right, const f32 bottom, const f32 top, const f32 near,
+           const f32 far);
 } // namespace core
 
 #endif

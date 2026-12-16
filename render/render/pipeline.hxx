@@ -60,6 +60,31 @@ static constexpr sg_uniform_type sg_uniform_type_from_v = sg_uniform_type_from<T
 
 template <typename T>
 static constexpr bool is_uniform_type_v = sg_uniform_type_from_v<T> != SG_UNIFORMTYPE_INVALID;
+
+template <typename T> struct sg_array_uniform_type_from {
+    static constexpr sg_uniform_type value = SG_UNIFORMTYPE_INVALID;
+};
+
+template <> struct sg_array_uniform_type_from<Vec4> {
+    static constexpr sg_uniform_type value = SG_UNIFORMTYPE_FLOAT4;
+};
+
+template <> struct sg_array_uniform_type_from<Mat4> {
+    static constexpr sg_uniform_type value = SG_UNIFORMTYPE_MAT4;
+};
+
+template <typename T>
+static constexpr sg_uniform_type sg_array_uniform_type_from_v = sg_uniform_type_from<T>::value;
+
+template <typename T>
+static constexpr bool is_array_uniform_type_v =
+    sg_array_uniform_type_from_v<T> != SG_UNIFORMTYPE_INVALID;
+
+template <typename T>
+concept UniformType = is_uniform_type_v<T>;
+
+template <typename T>
+concept ArrayUniformType = is_array_uniform_type_v<T>;
 } // namespace util
 
 using _attrSlotEnumFn = Fn<Span<Pair<const char *, int>>>;
@@ -84,12 +109,13 @@ struct _smpDesc {
 
 struct _uDesc {
     i32 offset;
+    usize count;
     sg_uniform_type type;
 };
 
 struct _ubDesc {
     i32 slot;
-    size_t size;
+    usize size;
     Map<String, _uDesc> members;
 };
 
@@ -136,7 +162,7 @@ class _ProgramLayout {
         return m_ub_map;
     }
 
-    template <typename T, typename = std::enable_if<util::is_uniform_type_v<T>>>
+    template <util::UniformType T>
     Option<Pair<u32, usize>> find_uniform(String ub_name, String u_name) const {
         if (!m_ub_map.contains(ub_name))
             return {};
@@ -146,7 +172,23 @@ class _ProgramLayout {
         _uDesc u_desc = ub_desc.members.at(u_name);
         if (u_desc.type != util::sg_uniform_type_from_v<T>)
             return {};
+        if (u_desc.count > 1)
+            return {};
         Pair<u32, usize> location = {ub_desc.slot, u_desc.offset};
+        return location;
+    }
+
+    template <util::ArrayUniformType T>
+    Option<Tuple<u32, usize, usize>> find_array_uniform(String ub_name, String u_name) const {
+        if (!m_ub_map.contains(ub_name))
+            return {};
+        _ubDesc ub_desc = m_ub_map.at(ub_name);
+        if (!ub_desc.members.contains(u_name))
+            return {};
+        _uDesc u_desc = ub_desc.members.at(u_name);
+        if (u_desc.type != util::sg_array_uniform_type_from_v<T>)
+            return {};
+        Tuple<u32, usize, usize> location = {ub_desc.slot, u_desc.offset, u_desc.count};
         return location;
     }
 

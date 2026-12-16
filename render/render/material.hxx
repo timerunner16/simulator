@@ -49,13 +49,32 @@ class _Uniforms {
   public:
     static _Uniforms create(const _ProgramLayout &program_layout);
 
-    template <typename T, typename = std::enable_if<util::is_uniform_type_v<T>>>
-    void set_uniform(T data, String ub_name, String u_name) {
+    template <util::UniformType T> void set_uniform(T data, String ub_name, String u_name) {
         if (Option<Pair<u32, usize>> location = m_program_layout.find_uniform<T>(ub_name, u_name)) {
             usize offset = m_ub_offsets[location->first] + location->second;
 
             Array<u8, sizeof(T)> data_bytes = std::bit_cast<Array<u8, sizeof(T)>>(data);
             std::memcpy(m_ub_data.data() + offset, &data_bytes, sizeof(T));
+        } else {
+            std::println("Nonexistent uniform {}.{}", ub_name, u_name);
+        }
+    }
+
+    template <util::ArrayUniformType T>
+    void set_array_uniform(T data, usize elem, String ub_name, String u_name) {
+        if (Option<Tuple<u32, usize, usize>> location =
+                m_program_layout.find_array_uniform<T>(ub_name, u_name)) {
+            auto [slot, inblock_offset, count] = *location;
+            if (elem >= count)
+                return;
+
+            usize total_offset = m_ub_offsets[slot] + inblock_offset;
+            total_offset += elem * sizeof(T);
+
+            Array<u8, sizeof(T)> data_bytes = std::bit_cast<Array<u8, sizeof(T)>>(data);
+            std::memcpy(m_ub_data.data() + total_offset, &data_bytes, sizeof(T));
+        } else {
+            std::println("Nonexistent array uniform {}.{}", ub_name, u_name);
         }
     }
 
@@ -111,9 +130,13 @@ class Material {
   public:
     static Result<Material> create(Shared<Pipeline> pipeline);
 
-    template <typename T, typename = std::enable_if<util::is_uniform_type_v<T>>>
-    void set_uniform(T data, String ub_name, String u_name) {
+    template <util::UniformType T> void set_uniform(T data, String ub_name, String u_name) {
         m_uniforms.set_uniform(data, ub_name, u_name);
+    }
+
+    template <util::ArrayUniformType T>
+    void set_array_uniform(T data, usize elem, String ub_name, String u_name) {
+        m_uniforms.set_array_uniform(data, elem, ub_name, u_name);
     }
 
     void set_texture(Shared<Image> texture, String tex_name) {
